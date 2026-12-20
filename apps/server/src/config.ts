@@ -86,6 +86,11 @@ const schema = z.object({
    * in Drive/MEGA". Files are deleted as soon as they're stored.
    */
   SPOOL_DIR: z.string().optional(),
+  /**
+   * Folder with the Android app (inframe.apk and app-version.json), for a server
+   * whose web app is an image. Default: they are part of the built web app.
+   */
+  RELEASES_DIR: z.string().optional(),
 });
 
 const parsed = schema.safeParse(

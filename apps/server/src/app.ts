@@ -98,6 +98,11 @@ export async function buildApp(opts: { logger?: FastifyServerOptions["logger"] }
       return reply.type("application/json").send(fs.readFileSync(assetLinks));
     });
     await app.register(fastifyStatic, { root: config.webDist, wildcard: false });
+    if (config.RELEASES_DIR) {
+      for (const file of ["inframe.apk", "app-version.json"]) {
+        app.get(`/${file}`, (_req, reply) => reply.sendFile(file, config.RELEASES_DIR));
+      }
+    }
     app.setNotFoundHandler((req, reply) => {
       const path = req.url.split("?")[0] ?? "";
       // Client-side routes get the app; a missing *file* (e.g. /inframe.apk before the

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import type https from "node:https";
 import { buildApp } from "./app.js";
 import { config } from "./config.js";
 import { migrate } from "./db/migrate.js";
@@ -33,6 +35,18 @@ await app.listen({ port: config.PORT, host: "0.0.0.0" });
 // New-photo notifications, sent in batches (the workers only count them).
 startPhotoPushLoop(app.log);
 app.log.info(`InFrame API on :${config.PORT} — open ${config.appUrl}`);
+
+if (config.SSL_CERT_PATH && config.SSL_KEY_PATH) {
+  const { SSL_CERT_PATH: cert, SSL_KEY_PATH: key } = config;
+  // A renewed certificate is picked up within half a day, without a restart.
+  setInterval(() => {
+    try {
+      (app.server as unknown as https.Server).setSecureContext({ cert: fs.readFileSync(cert), key: fs.readFileSync(key) });
+    } catch (err) {
+      app.log.error({ err }, "couldn't reload the certificate");
+    }
+  }, 12 * 60 * 60_000).unref();
+}
 
 let stopping = false;
 async function shutdown(signal: string) {

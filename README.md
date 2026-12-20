@@ -156,6 +156,17 @@ pm2 startOrReload ecosystem.config.cjs --update-env   # "inframe" (API + realtim
 - Scale with more worker processes (`INFRAME_WORKERS`, default 2) and `WORKER_CONCURRENCY` jobs each. `WORKER_QUEUES=store,faces,sync` picks which queues a worker serves, e.g. a dedicated face-scanning worker.
 - Memory to plan for: `MEDIA_CACHE_MB` for the thumbnail cache, plus a photo being processed per worker job.
 
+### As a container
+
+`.github/workflows/image.yml` tests and builds one image for each `v*` tag (or by hand, for a commit) and keeps it at `ghcr.io/retxchintu/inframe`. Its parts are started with the same settings:
+
+| Part | Command | Page to check |
+|------|---------|---------------|
+| API, realtime and web app | the image's own | `/api/health` on `PORT` |
+| Worker (as many as you like) | `node apps/server/dist/worker.js` | none |
+
+Every part needs the same folder at `SPOOL_DIR`. `/data/releases` holds `inframe.apk` and `app-version.json`. Give workers a minute to stop, so a running upload can finish. The API picks up a renewed certificate by itself.
+
 ## Android app (`apps/mobile`)
 
 A Flutter app for the same API:

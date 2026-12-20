@@ -1,0 +1,102 @@
+name: Image
+
+# Tests the server, builds it with the web app as one image for a version tag (or
+# by hand, for the commit it is run on), starts the API and a worker once to see
+# that they really work, and keeps it on ghcr.io. Putting a version live is done
+# in the pass-port admin panel, not here.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: try
+          POSTGRES_DB: inframe
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test -w apps/server
+
+      - name: Name the image
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="main-${GITHUB_SHA::7}"; fi
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:$tag" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE" .
+
+      # Run the way the panel runs it: both parts with the same settings, no extra
+      # rights, and their folders from outside.
+      - name: Try it
+        run: |
+          set -euo pipefail
+          mkdir -p data/releases data/spool && echo '{"version":"0.0.1"}' > data/releases/app-version.json && echo apk > data/releases/inframe.apk
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout key.pem -out cert.pem 2>/dev/null
+          sudo chown -R root:root data key.pem cert.pem
+          run=(docker run -d --network host --cap-drop ALL --security-opt no-new-privileges --memory 1g
+            -e PORT=50010 -e APP_URL=https://localhost:50010 -e DATABASE_URL=postgresql://postgres:try@127.0.0.1:5432/inframe
+            -e "JWT_SECRET=$(openssl rand -hex 32)" -e "ENCRYPTION_KEY=$(openssl rand -hex 32)" -e "MEDIA_SECRET=$(openssl rand -hex 32)"
+            -e SSL_CERT_PATH=/tls/cert.pem -e SSL_KEY_PATH=/tls/key.pem -e SPOOL_DIR=/var/lib/inframe/spool
+            -v "$PWD/data:/data:ro" -v "$PWD/data/spool:/var/lib/inframe/spool" -v "$PWD/cert.pem:/tls/cert.pem:ro" -v "$PWD/key.pem:/tls/key.pem:ro")
+          site=https://127.0.0.1:50010
+          "${run[@]}" --name api "$IMAGE"
+          for _ in $(seq 40); do
+            sleep 1
+            curl -fsSk -o /dev/null "$site/api/health" 2>/dev/null && break
+          done
+          "${run[@]}" --name worker "$IMAGE" node apps/server/dist/worker.js
+          for _ in $(seq 20); do
+            sleep 1
+            docker logs worker 2>&1 | grep -q 'serving' && break
+          done
+          docker logs api 2>&1 | tail -20; docker logs worker
+          curl -fsSk "$site/api/health" | grep -F '"ok":true,"db":true'
+          docker logs worker 2>&1 | grep 'serving'
+          curl -fsSk "$site/" | grep -q '<div id="root">'
+          curl -fsSk "$site/.well-known/assetlinks.json" | grep -q package_name
+          curl -fsSk "$site/app-version.json" | grep -F '"version":"0.0.1"'
+          curl -fsSkI "$site/inframe.apk" | grep -i 'application/vnd.android.package-archive'
+          [ "$(curl -sk -o /dev/null -w '%{http_code}' "$site/api/events")" = 401 ]
+          # The programs the worker hands photos and videos to, and the folder uploads wait in.
+          docker exec -w /app/apps/server worker node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import fs from "node:fs";
+            import ffmpeg from "ffmpeg-static";
+            import sharp from "sharp";
+            const file = process.env.SPOOL_DIR + "/try.mp4";
+            execFileSync(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240", "-y", file]);
+            const poster = execFileSync(ffmpeg, ["-loglevel", "error", "-i", file, "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-"]);
+            const { width, height, format } = await sharp(poster).rotate().resize(160).webp().toBuffer({ resolveWithObject: true }).then((r) => r.info);
+            fs.rmSync(file);
+            console.log("video poster:", width, "x", height, format);'
+          for part in worker api; do
+            [ "$(docker inspect "$part" --format '{{.State.Running}} {{.RestartCount}}')" = "true 0" ]
+            docker stop -t 60 "$part" >/dev/null
+            # 137 would mean it had to be killed.
+            [ "$(docker inspect "$part" --format '{{.State.ExitCode}}')" = 0 ]
+          done
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Keep it
+        run: docker push "$IMAGE" || { sleep 15; docker push "$IMAGE"; }

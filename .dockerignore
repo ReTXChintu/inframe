@@ -1,0 +1,13 @@
+*
+!package.json
+!package-lock.json
+!apps/server
+!apps/web
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/*.log
+apps/web/public/inframe.apk
+apps/web/public/app-version.json
+apps/web/public/.inframe-apk.*
