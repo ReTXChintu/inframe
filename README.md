@@ -204,7 +204,7 @@ It refuses to run off `main`, with uncommitted changes, when behind `origin/main
 `.github/workflows/android-release.yml` runs on every **pushed `v*` tag** (as above) or **release published on GitHub**:
 1. Builds a signed APK (version = tag, build number = run number), creates the GitHub release if it doesn't exist, and attaches the APK.
 2. Streams it over SSH to the server, where the deploy key can only run `scripts/deploy-from-ci.sh`.
-3. That script saves it as `apps/web/public/inframe.apk` with `app-version.json`, runs `git pull`, then `npm ci`, `npm run build`, and `pm2 startOrReload ecosystem.config.cjs` (the API and the workers).
+3. That script saves it with `app-version.json` in `/opt/var/inframe-data/releases`, the folder the container serves them from. `image.yml` builds the container for the same tag; deploy it from the pass-port admin panel.
 
 The web app then shows **Get the Android app** (header, account menu, Settings, sign-in page). Run the workflow manually to get a test APK as an artifact without deploying.
 

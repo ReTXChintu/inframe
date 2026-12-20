@@ -1,7 +1,7 @@
 # Builds the signed Android APK for every release, attaches it to the GitHub
-# release, then ships it to the server: the APK lands in apps/web/public
-# (served at /inframe.apk), the server pulls the code, rebuilds and restarts
-# its pm2 process.
+# release, then ships it to the server, where it is served at /inframe.apk.
+# The server and web app are a container: image.yml builds it for the same tag,
+# and it is put live from the pass-port admin panel.
 #
 # Two ways to release:
 #   • `npm run release:patch|minor|major` — bumps every app's version, pushes a
@@ -167,7 +167,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "inframe-${{ steps.version.outputs.name }}.apk" --clobber
 
   deploy:
-    name: Deploy to server
+    name: Publish the app on the server
     needs: build
     if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -192,7 +192,7 @@ jobs:
           printf 'Host *\n  ConnectTimeout 30\n  ConnectionAttempts 6\n  ServerAliveInterval 20\n  ServerAliveCountMax 6\n' > ~/.ssh/config
           chmod 600 ~/.ssh/config
 
-      - name: Upload APK, pull, rebuild, restart
+      - name: Upload the APK
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
