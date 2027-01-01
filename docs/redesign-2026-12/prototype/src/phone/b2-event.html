@@ -1,0 +1,65 @@
+<sc-if value="{{ isEvent }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; left: 0; right: 0; top: 0; z-index: 12; display: flex; align-items: center; gap: 6px; height: 60px; padding: 0 10px; box-sizing: border-box; background: {{ ev.barBg }}; color: {{ ev.barFg }}; transition: background .2s">
+<sc-if value="{{ notPicking }}"><button class="{{ ev.ib }}" aria-label="Back" onClick="{{ back }}">[[ic|back]]</button><span class="h grow el" style="font-size: 18px; opacity: {{ ev.barO }}; transition: opacity .2s">{{ ev.n }}</span><button class="{{ ev.ib }}" aria-label="Invite people" onClick="{{ openInvite }}">[[ic|invite]]</button><button class="{{ ev.ib }}" aria-label="{{ ev.setL }}" onClick="{{ goSettings }}">[[ic|gear]]</button></sc-if>
+<sc-if value="{{ picking }}"><button class="ib" aria-label="Stop choosing" onClick="{{ selStop }}">[[ic|x]]</button><span class="h grow" style="font-size: 19px" role="status">{{ selL }}</span><button class="lk" style="padding: 0 8px" onClick="{{ selAll }}">Choose all</button></sc-if>
+</div>
+<div class="scr in1" ref="{{ setEv }}" onScroll="{{ onEvScroll }}" style="gap: 0; padding: 0 0 124px; position: relative">
+
+<sc-if value="{{ ev.has }}">
+<div style="position: relative; height: 396px; flex: none; background: var(--soft)"><span class="pic" style="position: absolute; inset: 0">
+<img src="{{ ev.cover }}" alt="{{ ev.coverAlt }}" style="object-position: {{ ev.coverPos }}"></span>
+<span style="position: absolute; inset: 0; background: linear-gradient(180deg,rgba(14,5,8,.42) 0%,rgba(14,5,8,0) 28%,rgba(14,5,8,.12) 48%,rgba(14,5,8,.82) 90%)"></span>
+<div class="col" style="position: absolute; left: 16px; right: 16px; bottom: 44px; color: #FFFFFF; gap: 7px"><sc-if value="{{ ev.live }}"><span class="row" style="gap: 9px; font-weight: 700; font-size: 13.5px"><span class="dot live" style="color: #FF7FA0"></span>Happening now, day 4 of 6</span></sc-if><h1 class="h" style="font-size: 40px; line-height: 1; text-wrap: balance">{{ ev.n }}</h1><span style="font-size: 14.5px">{{ ev.dates }}</span></div></div>
+<div style="background: var(--bg); border-radius: 26px 26px 0 0; margin-top: -26px; position: relative; padding: 16px 16px 4px" class="col">
+<div class="row sb"><button class="row" style="gap: 10px; min-height: 44px" onClick="{{ openRolls }}"><span class="avs"><sc-for list="{{ ev.avs }}" as="a" hint-placeholder-count="4">[[av|a|34]]</sc-for></span><span style="font-weight: 600; font-size: 13.5px">{{ ev.peopleL }}</span></button><sc-if value="{{ ev.trippin }}"><button class="chip" onClick="{{ openTrippin }}">[[ic|trip|18]]Trip plan</button></sc-if></div>
+
+<sc-if value="{{ ev.findMe }}"><button class="row" onClick="{{ takeSelfie }}" style="background: var(--a); color: var(--at); border-radius: var(--rad); padding: 16px; gap: 14px; width: 100%; box-sizing: border-box"><span style="width: 56px; height: 56px; flex: none; display: flex; align-items: center; justify-content: center">[[ic|me|52|stroke-width: 1.6]]</span><span class="col grow" style="gap: 2px"><span class="h" style="font-size: 20px">Find the photos you're in</span><span style="font-size: 13px">One selfie, and we check all {{ ev.photosN }} photos.</span></span>[[ic|next]]</button></sc-if>
+<sc-if value="{{ ev.inIt }}"><button class="row" onClick="{{ showMe }}" style="background: var(--a); color: var(--at); border-radius: var(--rad); padding: 12px 14px 12px 12px; gap: 12px; width: 100%; box-sizing: border-box"><span style="position: relative; width: 104px; height: 68px; flex: none"><sc-for list="{{ ev.minis }}" as="p" hint-placeholder-count="3"><span class="print" style="padding: 3px 3px 9px; border-radius: 4px; width: 50px; height: 60px; left: {{ p.x }}px; top: {{ p.y }}px; transform: rotate({{ p.r }}deg)">[[pic|p|border-radius: 2px]]</span></sc-for></span><span class="col grow" style="gap: 0"><span class="h" style="font-size: 23px">You're in {{ ev.meN }}</span><span style="font-size: 13px">{{ ev.meLine }}</span></span>[[ic|next]]</button></sc-if>
+<sc-if value="{{ ev.lookingMe }}"><div class="note row" style="gap: 12px"><span class="live dot" style="color: var(--pk); margin: 0 6px"></span><span class="grow"><b>We haven't found you here yet.</b> We check every photo again when new ones arrive.</span></div></sc-if>
+<sc-if value="{{ ev.recap }}"><button class="row sb" onClick="{{ goRecap }}" style="background: var(--hero); color: var(--ht); border-radius: var(--rad); padding: 14px 16px; width: 100%; box-sizing: border-box"><span class="col" style="gap: 1px"><span class="h" style="font-size: 20px">The recap is ready</span><span style="font-size: 13px; color: var(--hs)">Three days in six cards</span></span><span class="ib" style="background: var(--ht); color: var(--hero)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; fill: currentColor"><path d="M7.500 5v14l11.500-7z"></path></svg></span></button></sc-if>
+<sc-if value="{{ ev.noStore }}"><button class="note row" style="width: 100%; gap: 12px" onClick="{{ evStore }}"><span style="color: var(--pk)">[[ic|cloud]]</span><span class="grow"><b>New photos are paused.</b> Google Drive is disconnected. Tap to connect it again.</span></button></sc-if>
+<sc-if value="{{ ev.scanning }}"><div class="note row" style="gap: 12px"><span class="live dot" style="color: var(--pk); margin: 0 6px"></span><span class="grow num">{{ ev.scanning }}</span></div></sc-if>
+</div>
+
+<div style="position: sticky; top: 60px; z-index: 6; background: var(--bg); padding: 8px 0 8px; flex: none"><div class="xs" role="group" aria-label="Show"><sc-for list="{{ ev.filters }}" as="f" hint-placeholder-count="4"><button class="{{ f.cls }}" onClick="{{ f.go }}" aria-pressed="{{ f.on }}"><sc-if value="{{ f.d }}"><svg class="ic i18" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ f.d }}"></path></svg></sc-if>{{ f.l }}<span class="num" style="font-weight: 700; opacity: .8">{{ f.c }}</span></button></sc-for></div></div>
+<div class="row sb" style="padding: 0 16px 2px; min-height: 44px"><button class="row" style="gap: 6px; min-height: 44px; font-weight: 600; font-size: 13.5px; color: var(--sub)" onClick="{{ flipSort }}">[[ic|sort|18]]{{ ev.sortL }}</button><button class="lk" onClick="{{ selStart }}">Choose photos</button></div>
+
+<sc-for list="{{ ev.chs }}" as="c" hint-placeholder-count="3">
+<section data-ch="{{ c.k }}" style="padding-bottom: 26px">
+<div class="row sb" style="padding: 6px 16px 12px; align-items: flex-end; gap: 12px"><div class="col grow" style="gap: 3px"><sc-if value="{{ c.fresh }}"><span class="tag" style="align-self: flex-start; margin-bottom: 3px">{{ c.fresh }}</span></sc-if><h2 class="h" style="font-size: 29px; text-wrap: balance">{{ c.t }}</h2><span class="sub num">{{ c.line }}</span></div><sc-if value="{{ c.avs }}"><span class="col" style="align-items: flex-end; gap: 4px; flex: none"><span class="avs"><sc-for list="{{ c.avs }}" as="a" hint-placeholder-count="3">[[av|a|28]]</sc-for></span><span style="font-size: 12px; font-weight: 600; color: var(--sub)">{{ c.top }}</span></span></sc-if></div>
+[[rows|c.rows]]
+<sc-if value="{{ c.more }}"><div style="padding: 9px 16px 0"><button class="btn2 sm" style="width: 100%" onClick="{{ c.toggle }}">{{ c.more }}</button></div></sc-if>
+<sc-if value="{{ c.sample }}"><p class="sub" style="padding: 8px 16px 0; text-align: center">{{ c.sample }}</p></sc-if>
+</section>
+</sc-for>
+<sc-if value="{{ ev.none }}"><div class="col" style="align-items: center; text-align: center; padding: 34px 40px; gap: 10px"><span style="color: var(--pk)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 44px; height: 44px; stroke-width: 1.6"><path d="{{ ev.noneD }}"></path></svg></span><b class="h" style="font-size: 21px">{{ ev.noneT }}</b><span class="sub">{{ ev.noneS }}</span></div></sc-if>
+<sc-if value="{{ ev.tail }}"><p class="sub" style="padding: 0 40px; text-align: center">{{ ev.tail }}</p></sc-if>
+</sc-if>
+
+<sc-if value="{{ ev.empty }}">
+<div style="background: var(--hero); color: var(--ht); padding: 72px 20px 58px; position: relative; flex: none; overflow: hidden">
+<div style="position: relative; height: 200px; margin-bottom: 22px"><sc-for list="{{ blanks }}" as="p" hint-placeholder-count="3"><span class="print drop" style="left: {{ p.x }}px; top: {{ p.y }}px; width: 140px; height: 166px; transform: rotate({{ p.r }}deg); animation-delay: {{ p.dl }}"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 3px; background: linear-gradient(160deg,#F1ECED,#DCE9EF 60%,#F4DDE3); color: #6E4650; font-size: 12.5px; font-weight: 700; text-align: center">{{ p.l }}</span></span></sc-for></div>
+<h1 class="h" style="font-size: 38px; text-wrap: balance">{{ ev.n }}</h1><p style="margin-top: 6px; color: var(--hs); font-size: 15px">{{ ev.dates }}</p>
+</div>
+<div class="col" style="background: var(--bg); border-radius: 26px 26px 0 0; margin-top: -26px; position: relative; padding: 24px 16px; gap: 6px">
+<h2 class="h" style="font-size: 23px; margin-bottom: 4px">{{ ev.readyT }}</h2>
+<sc-for list="{{ ev.steps }}" as="q" hint-placeholder-count="3"><button class="line" style="gap: 14px; min-height: 76px" onClick="{{ q.go }}"><span class="h num" style="width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px; flex: none; background: {{ q.bg }}; color: {{ q.fg }}"><sc-if value="{{ q.ok }}">[[ic|check|20|stroke-width: 3]]</sc-if><sc-if value="{{ q.n }}">{{ q.n }}</sc-if></span><span class="col grow" style="gap: 1px"><b style="font-size: 16px">{{ q.t }}</b><span class="sub">{{ q.s }}</span></span><span style="color: var(--sub)">[[ic|next|18]]</span></button></sc-for>
+</div>
+</sc-if>
+</div>
+
+<sc-if value="{{ showDock }}">
+<div style="position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 11; display: flex; gap: 10px; align-items: center">
+<sc-if value="{{ ev.dockOn }}"><div class="grow" ref="{{ setDock }}" onPointerDown="{{ dockDown }}" onPointerMove="{{ dockMove }}" onPointerUp="{{ dockUp }}" onPointerCancel="{{ dockUp }}" role="group" aria-label="Jump to a part" style="height: 58px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 28px rgba(20,5,10,.24); position: relative; display: flex; padding: 5px; box-sizing: border-box; touch-action: none">
+<span style="position: absolute; top: 5px; bottom: 5px; width: {{ ev.thW }}; left: {{ ev.thX }}; border-radius: 99px; background: var(--p); transition: left .28s cubic-bezier(.3,1.3,.5,1)"></span>
+<sc-for list="{{ ev.dock }}" as="d" hint-placeholder-count="4"><button onClick="{{ d.go }}" aria-label="{{ d.a }}" style="flex: {{ d.fx }}; min-width: 0; min-height: 46px; position: relative; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; color: {{ d.fg }}; transition: color .2s, flex .28s"><sc-if value="{{ d.img }}"><span class="pic" style="width: 38px; height: 38px; border-radius: 50%"><img src="{{ d.img }}" alt="" style="object-position: {{ d.pos }}"></span></sc-if><sc-if value="{{ d.l }}"><b class="num" style="font-size: {{ d.fs }}; line-height: 1.15">{{ d.l }}</b></sc-if><sc-if value="{{ d.s }}"><span style="font-size: 11.5px; line-height: 1.15; font-weight: 600">{{ d.s }}</span></sc-if></button></sc-for></div></sc-if><sc-if value="{{ ev.dockOff }}"><span class="grow"></span></sc-if>
+<sc-if value="{{ ev.canAdd }}"><button class="ib" aria-label="Add photos" onClick="{{ evAdd }}" style="width: 58px; height: 58px; background: var(--a); color: var(--at); box-shadow: 0 10px 28px rgba(20,5,10,.24)">[[ic|plus|26|stroke-width: 2.6]]</button></sc-if>
+</div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{ picking }}">
+<div class="in1" style="position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 13; display: flex; background: var(--ink); color: var(--bg); border-radius: 22px; padding: 6px; box-shadow: 0 10px 28px rgba(20,5,10,.3)">
+<sc-for list="{{ selActs }}" as="a" hint-placeholder-count="3"><button onClick="{{ a.go }}" style="flex: 1; min-height: 58px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 12.5px; font-weight: 700; opacity: {{ a.o }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ a.d }}"></path></svg>{{ a.l }}</button></sc-for>
+</div>
+</sc-if>

@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>InFrame notifications</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+sc-if,sc-for{display:contents}
+.t-pop{--bg:#FFF6F7;--card:#FFFFFF;--soft:#FFE6EB;--line:#F5CFD8;--ink:#26090F;--sub:#6E4650;--p:#FF5C86;--pt:#26090F;--pk:#B80F45;--a:#A9E4FF;--at:#062A3C;--hero:#FF5C86;--ht:#26090F;--hs:#4F1323;--hk:rgba(38,9,15,.16);--good:#0B7A4B;--bad:#B3261E;--fd:'Baloo 2','Trebuchet MS',sans-serif;--rad:22px}
+.t-night{--bg:#110D0F;--card:#1C1618;--soft:#2A2124;--line:#3D3034;--ink:#FBF1F3;--sub:#C9B3B9;--p:#FF8FAB;--pt:#22070E;--pk:#FF9DB5;--a:#7FD3F7;--at:#06202D;--hero:#2C1820;--ht:#FBF1F3;--hs:#DDBFC8;--hk:rgba(255,255,255,.16);--good:#5ED9A0;--bad:#FF8A80;--fd:'Sora','Verdana',sans-serif;--rad:18px}
+.t-clean{--bg:#FFFFFF;--card:#FFFFFF;--soft:#F5F3F4;--line:#E5E0E2;--ink:#141113;--sub:#5F585B;--p:#C2185B;--pt:#FFFFFF;--pk:#B0124F;--a:#D9F1FD;--at:#0B3A52;--hero:#C2185B;--ht:#FFFFFF;--hs:#FFFFFF;--hk:rgba(255,255,255,.26);--good:#0B7A4B;--bad:#B3261E;--fd:'Plus Jakarta Sans','Segoe UI',sans-serif;--rad:16px}
+.t-night .h,.t-clean .h{letter-spacing:-.02em}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left}
+h1,h2,h3,p{margin:0}
+img{display:block}
+.nb :focus-visible{outline:3px solid var(--pk);outline-offset:2px}
+.row{display:flex;align-items:center;gap:10px}
+.col{display:flex;flex-direction:column;gap:8px;min-width:0}
+.grow{flex:1;min-width:0}
+.h{font-family:var(--fd);font-weight:800;line-height:1.1}
+.sub{color:var(--sub);font-size:13px;line-height:1.4}
+.n{position:relative;background:var(--card);color:var(--ink);border-radius:22px;padding:13px 14px 14px;box-sizing:border-box;display:flex;flex-direction:column;gap:9px}
+.app .n,.oth .n{border:1px solid var(--line)}
+.nt{font-size:16px;font-weight:800;line-height:1.25;text-wrap:balance}
+.nm{font-size:14px;line-height:1.4;color:var(--sub);text-wrap:pretty}
+.t-night .lock .n,.t-night .lk{box-shadow:0 0 0 1px #57454B}
+.ic{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.act{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0 15px;border-radius:14px;background:var(--soft);color:var(--ink);font-weight:700;font-size:13.5px;box-sizing:border-box;transition:transform .12s}
+.act:active{transform:scale(.96)}
+.act.go{background:var(--p);color:var(--pt)}
+.act.did{background:var(--a);color:var(--at)}
+.vc{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:99px;color:var(--ink);font-weight:700;font-size:14px}
+.vc.on{background:var(--p);color:var(--pt)}
+.vt{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:99px;background:var(--a);color:var(--at);white-space:nowrap;line-height:1.3}
+.im{display:block;overflow:hidden;position:relative;background:var(--soft)}
+.im img{width:100%;height:100%;object-fit:cover}
+.pr{position:absolute;display:block;background:#FFFFFF;border-radius:5px;padding:5px 5px 16px;box-sizing:border-box;box-shadow:0 6px 16px rgba(38,9,15,.26),0 0 0 1px rgba(38,9,15,.07)}
+.pr>span{display:block;width:100%;height:100%;overflow:hidden;border-radius:2px;background:#F1DFE4}
+.pr img{width:100%;height:100%;object-fit:cover}
+.lab{font-size:14px;font-weight:700;padding-left:4px}
+@keyframes dev{0%{filter:saturate(0) brightness(1.75) contrast(.5);opacity:.25}5%{filter:saturate(.15) brightness(1.45) contrast(.65);opacity:1}14%,97%{filter:none;opacity:1}100%{filter:saturate(0) brightness(1.75) contrast(.5);opacity:.25}}
+@keyframes dev1{from{filter:saturate(0) brightness(1.75) contrast(.5);opacity:.25}35%{filter:saturate(.15) brightness(1.45) contrast(.65);opacity:1}}
+@keyframes arrive{from{transform:translateY(-22px) rotate(-1.5deg)}}
+@keyframes swap{from{opacity:.2;transform:translateY(5px)}}
+.dev{animation:dev 11s ease-out infinite backwards}
+.dev1{animation:dev1 1.6s ease-out backwards}
+.arrive{animation:arrive .5s cubic-bezier(.2,1.25,.4,1)}
+.sw0{animation:swap .28s ease-out}.sw1{animation:swap .28s ease-out 1ms}
+@media (prefers-reduced-motion:reduce){.nb *{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div class="{{ themeClass }}" style="width: 900px; height: 1440px; box-sizing: border-box; padding: 26px 28px 26px; display: flex; flex-direction: column; gap: 18px; background: var(--bg); color: var(--ink); font-family: 'Plus Jakarta Sans','Segoe UI',sans-serif; font-size: 14.5px; line-height: 1.4; overflow: hidden">
+
+<div class="row" style="justify-content: space-between; align-items: flex-end; gap: 24px">
+<div class="col" style="gap: 6px"><h1 class="h" style="font-size: {{ big }}px; line-height: 42px; white-space: nowrap">Good news, with photos</h1><p style="color: var(--sub); font-size: 15px">Every message shows the photo it is about.</p></div>
+<div class="col" style="gap: 6px; align-items: flex-end; flex: none"><span class="sub" style="font-weight: 700">Pick a voice and every message changes</span><div class="row" role="group" aria-label="Voice" style="gap: 2px; background: var(--soft); border-radius: 99px; padding: 4px"><sc-for list="{{ voices }}" as="v" hint-placeholder-count="4"><button class="{{ v.cls }}" onClick="{{ v.pick }}" aria-pressed="{{ v.on }}">{{ v.l }}</button></sc-for></div></div>
+</div>
+
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px">
+
+<section class="col lock" style="gap: 8px">
+<h2 class="lab">On the lock screen</h2>
+<div style="flex: 1; position: relative; border-radius: 38px; overflow: hidden; background: #5E2C20; display: flex; flex-direction: column; padding: 30px 13px 13px; box-sizing: border-box; gap: 10px">
+<img src="img/jump.jpg" alt="" style="position: absolute; left: -52px; top: 0; width: 540px; height: 540px; max-width: none">
+<span style="position: absolute; inset: 0; background: linear-gradient(rgba(38,9,15,.5),rgba(38,9,15,.1) 170px,rgba(94,44,32,.1) 330px,#5E2C20 530px)"></span>
+<div style="position: relative; color: #FFFFFF; text-align: center; text-shadow: 0 2px 14px rgba(38,9,15,.5); margin-bottom: auto"><span style="font-size: 16px; font-weight: 700">Tuesday 26 January</span><div class="h" style="font-size: 88px; line-height: .98">8:12</div></div>
+
+<article class="n arrive">
+<div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ me.when }}</span><span class="grow"></span><span class="vt">{{ me.v }}</span></div>
+<div class="{{ sw }}"><h3 class="nt" style="font-size: 19px">{{ me.t }}</h3><p class="nm">{{ me.b }}</p></div>
+<div style="display: grid; grid-template-columns: 1.94fr 1fr 1fr; grid-template-rows: 87px 87px; gap: 4px; border-radius: 14px; overflow: hidden"><sc-for list="{{ six }}" as="p" hint-placeholder-count="5"><span class="im" style="grid-row: {{ p.gr }}"><img class="dev" src="{{ p.src }}" alt="{{ p.alt }}" style="object-position: {{ p.pos }}; animation-delay: {{ p.d }}"><sc-if value="{{ p.more }}"><b style="position: absolute; inset: 0; background: rgba(23,8,12,.6); color: #FFFFFF; font-size: 21px; display: flex; align-items: center; justify-content: center">+1</b></sc-if></span></sc-for></div>
+<div class="row" style="gap: 8px"><sc-for list="{{ me.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div>
+</article>
+
+<article class="n">
+<div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ maa.when }}</span><span class="grow"></span><span class="vt">{{ maa.v }}</span></div>
+<div class="row" style="gap: 14px; align-items: stretch"><div class="col grow" style="gap: 10px; justify-content: space-between"><div class="{{ sw }}"><h3 class="nt">{{ maa.t }}</h3><p class="nm">{{ maa.b }}</p></div><div class="row" style="gap: 8px"><sc-for list="{{ maa.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div></div><span style="position: relative; width: 104px; min-height: 118px; flex: none"><span class="pr" style="left: 2px; top: 0; width: 98px; height: 118px; rotate: 4deg"><span><img class="dev1" src="img/me-garland.jpg" alt="Maa and Riya with marigold garlands" style="object-position: 68% 30%"></span></span></span></div>
+</article>
+
+<div style="position: relative; padding-bottom: 14px">
+<span class="lk" style="position: absolute; left: 26px; right: 26px; bottom: 0; height: 40px; border-radius: 0 0 20px 20px; background: var(--card); opacity: .55"></span><span class="lk" style="position: absolute; left: 13px; right: 13px; bottom: 7px; height: 40px; border-radius: 0 0 21px 21px; background: var(--card); opacity: .78"></span>
+<article class="n">
+<div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ add.when }}</span><span class="grow"></span><span class="vt">{{ add.v }}</span></div>
+<div class="row" style="gap: 14px"><div class="col grow" style="gap: 5px"><div class="{{ sw }}"><h3 class="nt">{{ add.t }}</h3><p class="nm">{{ add.b }}</p></div><span style="font-size: 13px; font-weight: 700; white-space: nowrap">And 2 more: Aarav 9, Meera 5</span></div><span style="position: relative; width: 112px; height: 88px; flex: none"><sc-for list="{{ fan }}" as="p" hint-placeholder-count="3"><span class="pr" style="left: {{ p.x }}px; top: {{ p.y }}px; width: 62px; height: 74px; padding: 4px 4px 12px; rotate: {{ p.r }}deg"><span><img src="{{ p.src }}" alt="" style="object-position: {{ p.pos }}"></span></span></sc-for></span></div>
+</article>
+</div>
+
+<article class="n" style="padding: 0; flex-direction: row; gap: 0; overflow: hidden">
+<span class="im" style="width: 104px; flex: none"><img src="img/sparklers.jpg" alt="Hands holding up sparklers at night" style="position: absolute; inset: 0; object-position: 45% 60%"></span>
+<div class="col grow" style="padding: 13px 14px 14px; gap: 9px"><div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ inv.when }}</span><span class="grow"></span><span class="vt">{{ inv.v }}</span></div><div class="{{ sw }}"><h3 class="nt">{{ inv.t }}</h3><p class="nm">{{ inv.b }}</p></div><div class="row" style="gap: 8px"><sc-for list="{{ inv.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div></div>
+</article>
+</div>
+</section>
+
+<section class="col" style="gap: 8px">
+<h2 class="lab">While the app is open</h2>
+<div class="col app" style="gap: 10px">
+<article class="n arrive" style="box-shadow: 0 12px 28px rgba(38,9,15,.13)">
+<div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ up.when }}</span><span class="grow"></span><span class="vt">{{ up.v }}</span></div>
+<div class="row" style="gap: 12px; align-items: flex-end"><div class="grow"><div class="{{ sw }}"><h3 class="nt" style="font-size: 19px">{{ up.t }}</h3><p class="nm">{{ up.b }}</p></div></div><div class="row" style="gap: 8px"><sc-for list="{{ up.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div></div>
+<div class="row" style="gap: 12px"><div class="grow" style="display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px"><sc-for list="{{ roll }}" as="p" hint-placeholder-count="36"><span class="im" style="height: 27px; border-radius: 5px"><img class="dev1" src="{{ p.src }}" alt="" style="object-position: {{ p.pos }}; animation-delay: {{ p.d }}"></span></sc-for></div></div>
+</article>
+<article class="n">
+<div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ full.when }}</span><span class="grow"></span><span class="vt">{{ full.v }}</span></div>
+<div class="{{ sw }}"><h3 class="nt">{{ full.t }}</h3><p class="nm">{{ full.b }}</p></div>
+<span role="img" aria-label="14.1 of 15 GB used" style="display: block; height: 10px; border-radius: 99px; background: var(--soft); overflow: hidden"><span style="display: block; width: 94%; height: 100%; border-radius: 99px; background: var(--p)"></span></span>
+<div class="row" style="gap: 8px"><sc-for list="{{ full.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div>
+</article>
+</div>
+
+<h2 class="lab" style="margin-top: 8px">At other times</h2>
+<div class="col oth" style="gap: 10px; flex: 1">
+<article class="n">
+<div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ start.when }}</span><span class="grow"></span><span class="vt">{{ start.v }}</span></div>
+<div class="row" style="gap: 14px; align-items: stretch"><div class="col grow" style="gap: 10px; justify-content: space-between"><div class="{{ sw }}"><h3 class="nt">{{ start.t }}</h3><p class="nm">{{ start.b }}</p></div><div class="row" style="gap: 8px"><sc-for list="{{ start.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div></div>
+<span style="position: relative; width: 118px; min-height: 104px; flex: none"><span class="pr" style="left: 0; top: 8px; width: 72px; height: 88px; rotate: -9deg"><span></span></span><span class="pr" style="left: 42px; top: 4px; width: 74px; height: 90px; rotate: 6deg"><span><img src="img/zoya.jpg" alt="Zoya" style="object-position: 50% 30%"></span></span></span></div>
+</article>
+
+<article class="n" style="flex: 1; min-height: 178px; color: #FFFFFF; background: #170C0F; overflow: hidden; border: 0; justify-content: space-between">
+<img src="img/gang.jpg" alt="The whole group squeezed into a selfie" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 40%"><span style="position: absolute; inset: 0; background: linear-gradient(rgba(23,8,12,.86),rgba(23,8,12,.5) 24%,rgba(23,8,12,.1) 42%,rgba(23,8,12,.2) 50%,rgba(23,8,12,.9) 80%)"></span>
+<div class="col" style="position: relative; gap: 9px"><span aria-hidden="true" style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px"><sc-for list="{{ ticks }}" as="q" hint-placeholder-count="6"><span style="height: 4px; border-radius: 9px; background: #FFFFFF; opacity: {{ q.o }}"></span></sc-for></span><div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: #FFFFFF; white-space: nowrap">InFrame, {{ recap.when }}</span><span class="grow"></span><span class="vt">{{ recap.v }}</span></div></div>
+<div class="row" style="position: relative; gap: 12px; align-items: flex-end"><div class="grow"><div class="{{ sw }}"><h3 class="nt" style="font-size: 18px">{{ recap.t }}</h3><p class="nm" style="color: #F6E6EA">{{ recap.b }}</p></div></div><div class="row" style="gap: 8px"><sc-for list="{{ recap.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div></div>
+</article>
+
+<article class="n">
+<div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ year.when }}</span><span class="grow"></span><span class="vt">{{ year.v }}</span></div>
+<div class="row" style="gap: 14px; align-items: stretch"><span class="im" style="width: 104px; min-height: 104px; border-radius: 14px; flex: none"><img class="dev1" src="img/dadi.jpg" alt="Dadi laughing with two grandchildren" style="position: absolute; inset: 0; object-position: 55% 25%"></span><div class="col grow" style="gap: 10px; justify-content: space-between"><div class="{{ sw }}"><h3 class="nt">{{ year.t }}</h3><p class="nm">{{ year.b }}</p></div><div class="row" style="gap: 8px"><sc-for list="{{ year.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div></div></div>
+</article>
+
+<article class="n">
+<div class="row" style="gap: 8px"><svg viewBox="0 0 48 48" aria-hidden="true" style="width: 22px; height: 22px; flex: none; display: block"><rect width="48" height="48" rx="14" fill="var(--p)"></rect><g transform="rotate(-8 24 24)"><rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"></rect><rect x="15" y="12" width="18" height="18" rx="2.5" fill="var(--a)"></rect><circle cx="24" cy="21" r="6.6" fill="var(--at)"></circle><path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="var(--a)" stroke-width="1.9" stroke-linecap="round"></path><circle cx="21.9" cy="19.2" r="1.1" fill="var(--a)"></circle><circle cx="26.1" cy="19.2" r="1.1" fill="var(--a)"></circle></g></svg><span style="font-size: 12.5px; font-weight: 700; color: var(--sub); white-space: nowrap">InFrame, {{ fav.when }}</span><span class="grow"></span><span class="vt">{{ fav.v }}</span></div>
+<div class="row" style="gap: 14px; align-items: stretch"><div class="col grow" style="gap: 10px; justify-content: space-between"><div class="{{ sw }}"><h3 class="nt">{{ fav.t }}</h3><p class="nm">{{ fav.b }}</p></div><div class="row" style="gap: 8px"><sc-for list="{{ fav.acts }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" onClick="{{ a.tap }}"><sc-if value="{{ a.did }}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>{{ a.l }}</button></sc-for></div></div><span class="im" style="width: 104px; min-height: 104px; border-radius: 14px; flex: none"><img src="img/me-boat.jpg" alt="Riya smiling in a wooden boat" style="position: absolute; inset: 0; object-position: 48% 32%"><svg viewBox="0 0 24 24" aria-hidden="true" style="position: absolute; right: 8px; bottom: 8px; width: 26px; height: 26px; fill: #FF5C86; stroke: #FFFFFF; stroke-width: 2; stroke-linejoin: round"><path d="M12 20.500S3.500 15.600 3.500 9.400A4.700 4.700 0 0 1 12 6.800a4.700 4.700 0 0 1 8.500 2.600C20.500 15.600 12 20.500 12 20.500z"></path></svg></span></div>
+</article>
+</div>
+</section>
+</div>
+
+<section aria-label="Rules for every notification" style="background: var(--hero); color: var(--ht); border-radius: 26px; padding: 18px 22px; display: grid; grid-template-columns: 1.18fr 1fr 1.2fr; gap: 26px">
+<div class="col" style="gap: 3px"><h3 class="h" style="font-size: 18px">One wedding, one message</h3><p style="font-size: 13.5px; text-wrap: balance">200 new photos make one alert, never 200 of them.</p></div>
+<div class="col" style="gap: 3px"><h3 class="h" style="font-size: 18px">Once an hour, at most</h3><p style="font-size: 13.5px; text-wrap: balance">New photos wait for each other, then arrive together.</p></div>
+<div class="col" style="gap: 7px"><h3 class="h" style="font-size: 18px">Quiet from 10 pm to 8 am</h3><span aria-hidden="true" style="position: relative; display: block; height: 10px; border-radius: 99px; background: color-mix(in srgb, var(--ht) 24%, transparent); overflow: hidden"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: 33.300%; background: var(--ht)"></span><span style="position: absolute; right: 0; top: 0; bottom: 0; width: 8.300%; background: var(--ht)"></span></span><span aria-hidden="true" style="position: relative; display: block; height: 16px; font-size: 12px; font-weight: 700; line-height: 16px"><span style="position: absolute; left: 0">Midnight</span><span style="position: absolute; left: 33.300%; white-space: nowrap; transform: translateX(-50%)">8 am</span><span style="position: absolute; right: 0; white-space: nowrap">10 pm</span></span></div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scheme":{"editor":"enum","options":["pop","night","clean"],"default":"pop"},"$preview":{"width":900,"height":1440}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = Object.assign({ voice: 'Mix', did: {}, flip: 0 }, this.state || {});
+    // key: when, voice used in the mix, [cheeky], [hinglish], [coach], actions as [label, after the tap]
+    const N = {
+      me: ['now', 0, ["You're in 6 new photos", "Five are lovely. We'll let you find the sixth."], ['6 nayi photos mein tum ho!', 'Goa wali smile, full on. Dekho toh sahi.'], ["You're in 6 new photos", 'From Goa with the gang. Which one is your favourite?'], [['See all 6', 'Opens your 6 photos']]],
+      maa: ['6:40 pm', 1, ['Maa is in a new photo', 'She will ask for it by dinner. Get there first.'], ['Maa ki nayi photo aayi hai', 'Unke poochne se pehle bhej do.'], ['Maa is in a new photo', "From Meera & Dev's wedding. One tap sends it to her."], [['Send to Maa', 'Ready to send']]],
+      add: ['5:05 pm', 2, ['Zoya added 14 photos', "That's one busy thumb. Go and enjoy the results."], ['Zoya ne 14 photos daali', 'Chai lo, aaram se dekho.'], ['14 new photos from Zoya', 'Goa with the gang now has 148.'], []],
+      inv: ['3:30 pm', 0, ["Kabir invited you to Diwali at Kabir's", '212 photos. You may be hiding in a few.'], ['Kabir ne bulaya hai!', "Diwali at Kabir's ki 212 photos dekhne aa jao."], ["Kabir invited you to Diwali at Kabir's", 'Join to see 212 photos and find yours.'], [['Join', "You're in"], ['No thanks', 'Turned down']]],
+      up: ['now', 0, ["All 42 are in. That's one full roll", 'And six extra, for luck.'], ['Ho gaya! Poora ek roll', '42 photos andar, 6 upar se.'], ["42 added. That's one full roll", 'Plus 6 on the next one. All safe in your Drive.'], [['See them', 'Opening']]],
+      full: ['7:55 pm', 2, ['Your Drive is getting snug', 'It has room for about 300 more photos.'], ['Drive bharne wali hai', '15 mein se 14.1 GB bhar gaya. Jagah banao?'], ['Your Drive is nearly full', '14.1 of 15 GB used. Room for about 300 photos.'], [['Use MEGA for new ones', 'Opens MEGA sign-in'], ['Make room', 'Opens your Drive']]],
+      start: ['Sat 6 Feb, 10:00 am', 1, ['Zoya turns 25 is today', 'Blurry dance floor photos count too.'], ['Aaj Zoya ka 25th hai!', 'Pehle cake, saath mein photos.'], ['Zoya turns 25 is today', 'Add photos as you go and everyone finds theirs tonight.'], [['Add photos', 'Opens your gallery']]],
+      recap: ['Fri 29 Jan, 10:00 am', 0, ['Goa, the short version', 'Six cards, one minute, no sand in your shoes.'], ['Goa ka recap taiyaar hai', 'Poori trip, ek minute mein, phir se.'], ['Your Goa recap is ready', 'Six cards: your best, the busiest hour, the last photo.'], [['Play', 'Playing']]],
+      year: ['Tue 26 Jan, 9:00 am', 1, ['One year ago, Dadi turned 80', 'Still the party to beat.'], ['Ek saal pehle, Dadi ke 80', 'Photos dekho, phir Dadi ko phone karo.'], ['One year ago, Dadi turned 80', 'Open the day again, and send Dadi one.'], [['Open the day', "Opens Dadi's 80th"]]],
+      fav: ['Mon 25 Jan, 9:00 pm', 2, ['Your favourite of the day', 'You gave it a heart. We have no notes.'], ['Aaj ki sabse pyaari photo', 'Dil tumne diya tha, humne yaad dilaya.'], ['Your favourite of the day', 'Only you can see your favourites.'], [['Use as cover', 'Now the Goa cover']]]
+    };
+    const names = ['Cheeky', 'Hinglish', 'Coach'], fixed = names.indexOf(s.voice), o = {};
+    Object.keys(N).forEach((k) => {
+      const n = N[k], v = fixed < 0 ? n[1] : fixed, m = n[2 + v], did = s.did[k];
+      o[k] = { when: n[0], v: names[v], t: m[0], b: m[1], acts: (did ? [did] : n[5]).map((a, i) => ({ key: a[0], l: did ? a[1] : a[0], did: !!did && k !== 'up' && k !== 'recap', cls: 'act' + (did ? ' did' : !i && ['me', 'inv', 'recap', 'full'].indexOf(k) >= 0 ? ' go' : ''), tap: () => this.setState({ did: Object.assign({}, (this.state || {}).did, { [k]: did ? null : a }) }) })) };
+    });
+    const voices = ['Mix'].concat(names).map((v) => ({ l: v, on: s.voice === v, cls: s.voice === v ? 'vc on' : 'vc', pick: () => this.setState({ voice: v, flip: s.flip + 1 }) }));
+    const pic = (f, pos, x) => Object.assign({ src: 'img/' + f + '.jpg', pos: pos }, x || {});
+    const six = [['me-cafe', '50% 32%', 'Riya laughing over pancakes'], ['me-boat', '48% 30%', 'Riya in a wooden boat'], ['gang', '55% 42%', 'The whole group in a selfie'], ['me-agonda', '58% 36%', 'Riya on the beach at sunset'], ['me-fort', '58% 72%', 'Riya by the fort wall']].map((p, i) => pic(p[0], p[1], { alt: p[2], gr: i ? 'auto' : '1 / 3', d: 0.3 + i * 0.35 + 's', more: i === 4 }));
+    const fan = [['shack', '50% 60%', 2, 9, -10], ['lunch', '50% 60%', 24, 3, 2], ['scooter', '52% 68%', 47, 10, 11]].map((p) => pic(p[0], p[1], { x: p[2], y: p[3], r: p[4] }));
+    const R = [['jump', '50% 62%'], ['me-cafe', '50% 30%'], ['thali', '50% 52%'], ['scooter', '52% 68%'], ['shack', '50% 60%'], ['me-boat', '48% 30%'], ['lunch', '50% 60%'], ['gang', '55% 42%'], ['pomfret', '50% 50%'], ['me-agonda', '58% 36%'], ['breakfast', '48% 65%'], ['me-fort', '58% 72%']];
+    const roll = [];
+    for (let i = 0; i < 36; i++) { const r = R[(i * 5 + Math.floor(i / 12)) % 12]; roll.push(pic(r[0], r[1], { d: i * 0.04 + 's' })); }
+    const ticks = [1, 0.4, 0.4, 0.4, 0.4, 0.4].map((x) => ({ o: x }));
+    return Object.assign({ themeClass: 'nb t-' + ((this.props || {}).scheme || 'pop'), big: (this.props || {}).scheme === 'night' ? 36 : 42, sw: s.flip % 2 ? 'sw1' : 'sw0', voices: voices, six: six, fan: fan, roll: roll, ticks: ticks }, o);
+  }
+}
+</script>
+</body>
+</html>
