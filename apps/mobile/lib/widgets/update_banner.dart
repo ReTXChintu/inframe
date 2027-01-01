@@ -1,41 +1,60 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api.dart';
 
-/// The server publishes `/app-version.json` next to `/inframe.apk` on every
-/// release. If its build number is newer than ours, offer the download.
-Future<void> checkForAppUpdate(BuildContext context, {bool tellIfCurrent = false}) async {
-  final latest = await api.publicJson('/app-version.json');
-  final info = await PackageInfo.fromPlatform();
-  if (!context.mounted) return;
-  final latestBuild = int.tryParse('${latest?['build'] ?? ''}') ?? 0;
-  final currentBuild = int.tryParse(info.buildNumber) ?? 0;
-  if (latest == null || latestBuild <= currentBuild) {
-    if (tellIfCurrent) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("You're on the latest version (${info.version}).")));
+/// The server publishes `/app-version.json` next to `/inframe.apk` on every release. If its build
+/// number is newer than ours, the app says so and offers the download.
+class AppUpdate extends ChangeNotifier {
+  AppUpdate._();
+  static final instance = AppUpdate._();
+
+  /// This app: "1.8.0".
+  String version = '';
+
+  /// The newer one, when there is one.
+  String? newer;
+  String? _url;
+  bool looking = false;
+
+  /// Looks for a newer version. False when the server didn't answer.
+  Future<bool> check() async {
+    looking = true;
+    notifyListeners();
+    try {
+      final info = await PackageInfo.fromPlatform();
+      version = info.version;
+      final latest = await api.publicJson('/app-version.json');
+      if (latest == null) return false;
+      final theirs = int.tryParse('${latest['build'] ?? ''}') ?? 0, ours = int.tryParse(info.buildNumber) ?? 0;
+      newer = theirs > ours ? '${latest['version'] ?? ''}' : null;
+      _url = api.resolve('${latest['url'] ?? '/inframe.apk'}');
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      looking = false;
+      notifyListeners();
     }
-    return;
   }
-  final url = api.resolve('${latest['url'] ?? '/inframe.apk'}');
-  ScaffoldMessenger.of(context).showMaterialBanner(
-    MaterialBanner(
-      leading: const Icon(Icons.system_update),
-      content: Text('InFrame ${latest['version'] ?? ''} is available.'),
-      actions: [
-        TextButton(
-          onPressed: () => ScaffoldMessenger.of(context).hideCurrentMaterialBanner(),
-          child: const Text('Later'),
-        ),
-        FilledButton(
-          onPressed: () {
-            ScaffoldMessenger.of(context).hideCurrentMaterialBanner();
-            launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-          },
-          child: const Text('Update'),
-        ),
-      ],
-    ),
-  );
+
+  Future<bool> download() async {
+    final url = _url;
+    if (url == null) return false;
+    try {
+      return await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @visibleForTesting
+  void pretend({required String version, String? newer}) {
+    this.version = version;
+    this.newer = newer;
+    notifyListeners();
+  }
 }
+
+final appUpdate = AppUpdate.instance;

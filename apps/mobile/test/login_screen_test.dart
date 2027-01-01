@@ -9,6 +9,7 @@ import 'package:inframe/api/api.dart';
 import 'package:inframe/auth/identity.dart';
 import 'package:inframe/screens/auth_screens.dart';
 import 'package:inframe/state/session.dart';
+import 'package:inframe/widgets/ds/ds.dart';
 import 'package:provider/provider.dart';
 
 /// Stands in for AppAuth: what the identity server would hand back.
@@ -68,9 +69,15 @@ Future<void> _tapSignIn(WidgetTester tester) async {
   // Real async: the API client and secure storage complete on real futures and timers.
   await tester.runAsync(() async {
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
   });
   await tester.pump();
+  // A busy computer needs longer: carry on once the button has stopped waiting.
+  final button = find.widgetWithText(Btn, 'Sign in');
+  for (var i = 0; i < 200 && button.evaluate().isNotEmpty && tester.widget<Btn>(button).busy; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+  }
 }
 
 void main() {

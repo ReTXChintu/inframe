@@ -4,7 +4,20 @@ String? _s(dynamic v) => v is String ? v : null;
 int _i(dynamic v) => v is num ? v.toInt() : 0;
 int? _in(dynamic v) => v is num ? v.toInt() : null;
 bool _b(dynamic v) => v == true;
+
+/// A moment in time, on this phone's clock.
 DateTime? _d(dynamic v) => v is String ? DateTime.tryParse(v)?.toLocal() : null;
+
+/// When a camera says it took something. Cameras write the clock on the wall with no time zone, and
+/// the server stores that as if it were UTC, so its fields are read back exactly as they are:
+/// converting to the phone's zone would move a 9 pm photo to 2:30 am.
+DateTime? _wall(dynamic v) => v is String ? DateTime.tryParse(v)?.toUtc() : null;
+
+/// "2027-01-26" as a calendar day (UTC, like camera times, so the two can be compared).
+DateTime? dayOf(String? v) {
+  final d = v == null ? null : DateTime.tryParse(v);
+  return d == null ? null : DateTime.utc(d.year, d.month, d.day);
+}
 Map<String, dynamic> _m(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
 List<Map<String, dynamic>> _l(dynamic v) => v is List ? v.map(_m).toList() : <Map<String, dynamic>>[];
 
@@ -40,6 +53,33 @@ class Me {
   int get pendingInvites => _i(j['pendingInvites']);
 }
 
+/// Someone at an event, for the row of circles: a name, and whether it's you.
+class Face {
+  Face(this.j);
+  final Map<String, dynamic> j;
+  String get userId => _s(j['userId']) ?? '';
+  String get name => _s(j['name']) ?? '';
+  bool get isYou => _b(j['isYou']);
+}
+
+/// Who added how many.
+class Adder extends Face {
+  Adder(super.j);
+  int get count => _i(j['count']);
+  int get photos => _i(j['photos']);
+  int get videos => _i(j['videos']);
+}
+
+/// Photos others added since you last looked at the event, and how many you're in.
+class NewSince {
+  NewSince(this.j);
+  final Map<String, dynamic> j;
+  DateTime? get since => _d(j['since']);
+  String? get sinceIso => _s(j['since']);
+  int get count => _i(j['count']);
+  int get mine => _i(j['mine']);
+}
+
 /// Where an event is planned, when another app of the suite created it
 /// (today: a Trippin trip). `linked` turns false once the trip stops sharing
 /// photos here; the event and its photos stay.
@@ -69,10 +109,22 @@ class EventSummary {
   int get photoCount => _i(j['photoCount']);
   int get memberCount => _i(j['memberCount']);
   int get myCount => _i(j['myCount']);
-  String? get coverUrl => _s(j['coverUrl']);
+  /// The biggest there is: older servers only have the square one.
+  String? get coverUrl => _s(j['coverLargeUrl']) ?? _s(j['coverUrl']);
   ExternalLink? get external => ExternalLink.from(j['external']);
   /// No storage folder picked yet (events created from Trippin start like this).
   bool get storagePending => _b(j['storagePending']);
+  /// Whose storage keeps it: `gdrive`, `mega`.
+  String? get provider => _s(j['provider']);
+  /// Of [photoCount], which counts everything.
+  int get videoCount => _i(j['videoCount']);
+  /// Added by others since you last opened it, and how many of those you're in.
+  int get newCount => _i(j['newCount']);
+  int get newMine => _i(j['newMine']);
+  bool get recapReady => _b(j['recapReady']);
+  List<Photo> get photos => _l(j['photos']).map(Photo.new).toList();
+  List<Face> get faces => _l(j['faces']).map(Face.new).toList();
+  bool get isOwner => role == 'owner';
 }
 
 class Folder {
@@ -95,6 +147,11 @@ class EventDetail {
   bool get isHost => _b(j['isHost']);
   bool get isOwner => _b(j['isOwner']);
   String get ownerName => _s(_m(j['owner'])['name']) ?? '';
+  String get ownerFirst => ownerName.split(' ').first;
+  String? get coverPhotoId => _s(j['coverPhotoId']);
+  NewSince? get newSince => j['newSince'] is Map ? NewSince(_m(j['newSince'])) : null;
+  bool get recapReady => _b(j['recapReady']);
+  List<Face> get faces => _l(j['faces']).map(Face.new).toList();
   bool get canViewAll => _b(_m(j['can'])['viewAll']);
   bool get canUpload => _b(_m(j['can'])['upload']);
   bool get canFaceSearch => _b(_m(j['can'])['faceSearch']);
@@ -105,7 +162,8 @@ class EventDetail {
   /// This viewer's share of the per-guest allowance; null for hosts, who have no cap.
   GuestAllowance? get guestAllowance => j['guestAllowance'] is Map ? GuestAllowance(_m(j['guestAllowance'])) : null;
   String? get joinCode => _s(j['joinCode']);
-  String? get coverUrl => _s(j['coverUrl']);
+  /// The biggest there is: older servers only have the square one.
+  String? get coverUrl => _s(j['coverLargeUrl']) ?? _s(j['coverUrl']);
   Map<String, dynamic> get storage => _m(j['storage']);
   bool get storageConnected => _b(storage['connected']);
   /// No storage folder picked yet: uploads wait until the owner connects one.
@@ -151,13 +209,20 @@ class Photo {
   int? get width => _in(j['width']);
   int? get height => _in(j['height']);
   int? get sizeBytes => _in(j['sizeBytes']);
-  DateTime? get takenAt => _d(j['takenAt']);
+  /// The camera's clock, or null when the file doesn't say. See [_wall].
+  DateTime? get takenAt => _wall(j['takenAt']);
+  DateTime? get addedAt => _d(j['addedAt'] ?? j['createdAt']);
   String get faceStatus => _s(j['faceStatus']) ?? 'pending';
   int get faceCount => _i(j['faceCount']);
   bool get favorite => _b(j['favorite']);
   List<Map<String, dynamic>> get people => _l(j['people']);
   bool get hasMe => people.any((p) => p['kind'] == 'self');
+  /// Width over height; a square when the file didn't say.
+  double get aspect => width != null && height != null && width! > 0 && height! > 0 ? (width! / height!).clamp(.45, 2.6) : 1;
+  /// 480 px square crop.
   String? get thumbUrl => _s(j['thumbUrl']);
+  /// The whole picture, up to 900 px. Older servers don't send it.
+  String? get tileUrl => _s(j['tileUrl']);
   String? get previewUrl => _s(j['previewUrl']);
   String? get originalUrl => _s(j['originalUrl']);
   // Detail-only fields
@@ -176,6 +241,119 @@ class PhotoPage {
   final String? nextCursor;
 }
 
+/// A stretch of an event with its own heading: a day, an album, or what's left over.
+class Chapter {
+  Chapter(this.j);
+  final Map<String, dynamic> j;
+  String get key => _s(j['key']) ?? '';
+  /// `day`, `later` (no date on the file), `album`, `unfiled` (in no album).
+  String get kind => _s(j['kind']) ?? 'day';
+  String? get folderId => _s(j['folderId']);
+  String? get title => _s(j['title']);
+  DateTime? get from => dayOf(_s(j['from']));
+  DateTime? get to => dayOf(_s(j['to']));
+  int get photos => _i(j['photos']);
+  int get videos => _i(j['videos']);
+  int get total => photos + videos;
+  int get fresh => _i(j['fresh']);
+  List<Adder> get addedBy => _l(j['addedBy']).map(Adder.new).toList();
+  late final List<Photo> items = _l(j['items']).map(Photo.new).toList();
+  String? get nextCursor => _s(j['nextCursor']);
+}
+
+class Story {
+  Story(Map<String, dynamic> j) : group = _s(j['group']) ?? 'day', chapters = _l(j['chapters']).map(Chapter.new).toList();
+  final String group;
+  final List<Chapter> chapters;
+  bool get byAlbum => group == 'album';
+}
+
+/// One event's share of the photos a person is in.
+class FoundEvent {
+  FoundEvent(this.j);
+  final Map<String, dynamic> j;
+  String get id => j['id'] as String;
+  String get name => _s(j['name']) ?? '';
+  String get kind => _s(j['kind']) ?? 'other';
+  String? get startsOn => _s(j['startsOn']);
+  String? get endsOn => _s(j['endsOn']);
+  int get count => _i(j['count']);
+  late final List<Photo> photos = _l(j['photos']).map(Photo.new).toList();
+}
+
+class Found {
+  Found(this.j);
+  final Map<String, dynamic> j;
+  int get total => _i(j['total']);
+  late final List<FoundEvent> events = _l(j['events']).map(FoundEvent.new).toList();
+  int get freshCount => _i(_m(j['fresh'])['count']);
+  late final List<Photo> fresh = _l(_m(j['fresh'])['photos']).map(Photo.new).toList();
+}
+
+/// "One year ago today".
+class Memory {
+  Memory(this.j);
+  final Map<String, dynamic> j;
+  String get eventId => j['eventId'] as String;
+  String get eventName => _s(j['eventName']) ?? '';
+  int get yearsAgo => _i(j['yearsAgo']);
+  int get count => _i(j['count']);
+  int get mine => _i(j['mine']);
+  String? get day => _s(j['day']);
+  Photo? get photo => j['photo'] is Map ? Photo(_m(j['photo'])) : null;
+}
+
+/// Everything the recap's cards are made of. A card whose part is missing is left out.
+class Recap {
+  Recap(this.j);
+  final Map<String, dynamic> j;
+  Map<String, dynamic> get _t => _m(j['totals']);
+  int get photos => _i(_t['photos']);
+  int get videos => _i(_t['videos']);
+  int get people => _i(_t['people']);
+  int get days => _i(_t['days']);
+  late final List<Photo> wall = _l(j['wall']).map(Photo.new).toList();
+  Map<String, dynamic> get _y => _m(j['you']);
+  int get mine => _i(_y['count']);
+  late final Photo? best = _y['best'] is Map ? Photo(_m(_y['best'])) : null;
+  late final List<Photo> minePhotos = _l(_y['photos']).map(Photo.new).toList();
+  late final List<Adder> addedBy = _l(j['addedBy']).map(Adder.new).toList();
+  late final Busiest? busiest = j['busiest'] is Map ? Busiest(_m(j['busiest'])) : null;
+  late final Photo? last = j['last'] is Map ? Photo(_m(j['last'])) : null;
+}
+
+class Busiest {
+  Busiest(this.j);
+  final Map<String, dynamic> j;
+  DateTime? get day => dayOf(_s(j['day']));
+  int get hour => _i(j['hour']);
+  int get count => _i(j['count']);
+  List<(int, int)> get hours => [for (final h in _l(j['hours'])) (_i(h['hour']), _i(h['count']))];
+  Photo? get photo => j['photo'] is Map ? Photo(_m(j['photo'])) : null;
+}
+
+/// Which notifications are on, how they talk, and when the phone stays quiet.
+class NoticePrefs {
+  NoticePrefs(this.j);
+  final Map<String, dynamic> j;
+  /// False when this server has no notifications set up at all.
+  bool get available => _b(j['available']);
+  Map<String, bool> get kinds => _m(j['kinds']).map((k, v) => MapEntry(k, v == true));
+  String get voice => _s(j['voice']) ?? 'mix';
+  bool get quietOn => _b(_m(j['quiet'])['on']);
+  int get quietFrom => _i(_m(j['quiet'])['from']);
+  int get quietTo => _i(_m(j['quiet'])['to']);
+
+  /// How [kind] reads in [voice], in this person's own words. Null on an older server.
+  ({String title, String body})? sample(String kind, String voice) {
+    final s = _m(_m(_m(j['samples'])[kind])[voice]);
+    final title = _s(s['title']);
+    return title == null ? null : (title: title, body: _s(s['body']) ?? '');
+  }
+
+  NoticePrefs copyWith(Map<String, dynamic> patch) => NoticePrefs({...j, ...patch});
+}
+
 class Member {
   Member(this.j);
   final Map<String, dynamic> j;
@@ -184,6 +362,8 @@ class Member {
   String? get email => _s(j['email']);
   String get role => _s(j['role']) ?? 'member';
   bool get isYou => _b(j['isYou']);
+  /// Null when the event hides everyone's photos from you (or on an older server).
+  int? get addedCount => _in(j['addedCount']);
 }
 
 class MyInvite {
@@ -194,6 +374,10 @@ class MyInvite {
   String get eventKind => _s(j['eventKind']) ?? 'other';
   String? get invitedBy => _s(j['invitedBy']);
   String get role => _s(j['role']) ?? 'member';
+  String? get startsOn => _s(j['startsOn']);
+  String? get endsOn => _s(j['endsOn']);
+  int get memberCount => _i(j['memberCount']);
+  int get photoCount => _i(j['photoCount']);
 }
 
 class EventPreview {
@@ -206,6 +390,7 @@ class EventPreview {
   String? get endsOn => _s(j['endsOn']);
   String get ownerName => _s(j['ownerName']) ?? '';
   int get memberCount => _i(j['memberCount']);
+  int get photoCount => _i(j['photoCount']);
 }
 
 class Connection {

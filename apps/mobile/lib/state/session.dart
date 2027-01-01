@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
 import '../auth/identity.dart';
 import '../uploads/upload_queue.dart';
+import 'loaded.dart';
+import 'nav.dart';
 import 'push.dart';
 
 enum SessionStatus { loading, signedIn, signedOut }
@@ -19,10 +23,19 @@ class Session extends ChangeNotifier {
   SessionStatus status = SessionStatus.loading;
   Me? me;
 
+  /// Someone signed in just now, by hand: the moment to ask for a face, once.
+  bool _greet = false;
+  bool takeGreeting() {
+    final g = _greet;
+    _greet = false;
+    return g;
+  }
+
   Future<void> start() async {
     await api.load();
     api.onSignedOut = _signedOutRemotely;
-    if (await api.hasSession && await api.refresh()) {
+    // No internet isn't signed out: the sign-in is still on the phone, and so is what was last seen.
+    if (await api.hasSession && (await api.refresh() || await api.hasSession)) {
       status = SessionStatus.signedIn;
       await reloadMe();
     } else {
@@ -33,10 +46,17 @@ class Session extends ChangeNotifier {
 
   Future<void> reloadMe() async {
     try {
-      me = Me(await api.get<Map<String, dynamic>>('/api/me'));
+      final json = await api.get<Map<String, dynamic>>('/api/me');
+      me = Me(json);
       notifyListeners();
+      unawaited(Keep.write('me', json));
     } on ApiException {
-      // keep what we have
+      // Keep what we have, or what the phone kept from last time.
+      final kept = me == null ? await Keep.read('me') : null;
+      if (kept != null) {
+        me = Me(kept);
+        notifyListeners();
+      }
     }
   }
 
@@ -52,6 +72,7 @@ class Session extends ChangeNotifier {
     });
     await api.adopt(body);
     await api.saveIdTokenHint(result.idToken);
+    _greet = true;
     status = SessionStatus.signedIn;
     await reloadMe();
     notifyListeners();
@@ -70,16 +91,25 @@ class Session extends ChangeNotifier {
     final idTokenHint = await api.idTokenHint;
     await api.clearSession();
     await uploads.reset();
+    await _forget();
     me = null;
     status = SessionStatus.signedOut;
     notifyListeners();
     await identity.signOut(idTokenHint: idTokenHint);
   }
 
+  /// Nothing of this account stays on the phone.
+  Future<void> _forget() async {
+    homeTab.value = HomeTab.events;
+    youPerson.value = null;
+    await Keep.clear();
+  }
+
   void _signedOutRemotely() {
     if (status != SessionStatus.signedIn) return;
     api.clearSession();
     uploads.reset();
+    _forget();
     me = null;
     status = SessionStatus.signedOut;
     notifyListeners();

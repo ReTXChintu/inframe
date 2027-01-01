@@ -1,14 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../state/changes.dart';
+import '../state/loaded.dart';
+import '../state/nav.dart';
 import '../state/session.dart';
 import '../theme.dart';
-import '../widgets/common.dart';
-import '../widgets/selfie.dart';
+import '../util/format.dart';
+import '../widgets/ds/ds.dart';
+import 'event_screen.dart';
+import 'family_sheets.dart';
+import 'selfie_flow.dart';
 
-/// You + family members, each with the selfie InFrame searches for.
+/// The faces InFrame looks for: yours, and your family's.
 class PeopleScreen extends StatefulWidget {
   const PeopleScreen({super.key});
 
@@ -17,189 +25,320 @@ class PeopleScreen extends StatefulWidget {
 }
 
 class _PeopleScreenState extends State<PeopleScreen> {
-  List<Person>? _people;
+  late final _people = Loaded<List<Person>>(
+    keepAs: 'people',
+    fetch: () => api.get<Map<String, dynamic>>('/api/people'),
+    parse: (j) => [for (final x in j['people'] as List) Person(Map<String, dynamic>.from(x as Map))],
+  );
+
+  /// Where you turn up, for the bar.
+  late final _found = Loaded<Found>(
+    keepAs: 'found-bar',
+    fetch: () => api.get<Map<String, dynamic>>('/api/me/found', query: {'each': '0'}),
+    parse: Found.new,
+  );
 
   @override
   void initState() {
     super.initState();
+    changes.addListener(_load);
     _load();
   }
 
-  Future<void> _load() async {
-    try {
-      final res = await api.get<Map<String, dynamic>>('/api/people');
-      if (mounted) setState(() => _people = (res['people'] as List).map((x) => Person(Map<String, dynamic>.from(x as Map))).toList());
-    } on ApiException catch (e) {
-      if (mounted) toast(context, e.message, error: true);
-    }
+  @override
+  void dispose() {
+    changes.removeListener(_load);
+    _people.dispose();
+    _found.dispose();
+    super.dispose();
   }
 
-  Future<void> _selfie(Person person) async {
-    if (await captureSelfie(context, person)) {
-      await _load();
-      if (mounted) context.read<Session>().reloadMe();
-    }
+  Future<void> _load() => Future.wait([_people.load(), _found.load()]);
+
+  Future<void> _selfie(Person p) async {
+    if (await openSelfie(context, person: p) != null) unawaited(_load());
   }
 
-  Future<void> _edit([Person? person]) async {
-    final name = TextEditingController(text: person?.name ?? '');
-    final relation = TextEditingController(text: person?.relation ?? '');
-    final save = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(person == null ? 'Add family member' : 'Edit'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DsTextField(controller: name, autofocus: true, textCapitalization: TextCapitalization.words, label: 'Name'),
-            const SizedBox(height: 16),
-            DsTextField(controller: relation, textCapitalization: TextCapitalization.sentences, label: 'Relation (optional)', hint: 'Daughter, Mum…'),
-          ],
+  Future<void> _add() async {
+    final p = await addFamily(context);
+    if (p == null || !mounted) return;
+    await _people.load();
+    if (mounted) await _selfie(p);
+  }
+
+  void _see(Person p) {
+    youPerson.value = p.isSelf ? null : p.id;
+    homeTab.value = HomeTab.you;
+  }
+
+  void _options(Person p) => choose(
+    context,
+    title: p.name,
+    choices: [
+      Choice('Change name', Ic.edit, () async {
+        if (await editFamily(context, p)) unawaited(_people.load());
+      }),
+      Choice(p.hasSelfie ? 'Use another photo' : 'Add a photo', Ic.cam, () => _selfie(p)),
+      Choice('Remove', Ic.trash, () async {
+        if (!await removeFamily(context, p)) return;
+        if (youPerson.value == p.id) youPerson.value = null;
+        unawaited(_people.load());
+      }, danger: true),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([_people, _found]),
+    builder: (context, _) {
+      final c = context.ds, people = _people.data;
+      if (people == null && _people.error != null) return Trouble(offline: _people.offline, message: errorText(_people.error!), onRetry: _load, busy: _people.loading);
+      final self = people?.where((p) => p.isSelf).firstOrNull ?? context.watch<Session?>()?.me?.self;
+      final family = [for (final p in people ?? const <Person>[]) if (!p.isSelf) p];
+      final wide = MediaQuery.sizeOf(context).width >= 760;
+      final you = [
+        if (self == null) const Ghost(height: 280, radius: 28) else _You(person: self, found: _found.data, onSelfie: () => _selfie(self), onEvent: (id) => go(context, EventScreen(eventId: id, view: 'me'))),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DsIcon(Ic.lock, size: 20, color: c.pk),
+              const SizedBox(width: 12),
+              Expanded(child: Text('Selfies are only used to find photos. Other guests never see them.', style: c.subText)),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(person == null ? 'Next: add their photo' : 'Save')),
+      ];
+      final fam = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Heading('Family'),
+              TextLink('Add', icon: Ic.plus, onTap: _add, semantics: 'Add someone in your family'),
+            ],
+          ),
+          if (people == null) const Padding(padding: EdgeInsets.only(bottom: 10), child: Ghost(height: 126, radius: 22)),
+          for (final p in family) Padding(padding: const EdgeInsets.only(bottom: 10), child: _Relative(p, onOptions: () => _options(p), onGo: () => p.hasSelfie ? _see(p) : _selfie(p))),
+          DashedBox(
+            child: Press(
+              to: .98,
+              onTap: _add,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Disc(Ic.plus, fill: c.soft, ink: c.pk, iconSize: 22),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [Text('Add someone in your family', style: c.t(14.5, w: FontWeight.w700)), Text("Kids, parents, partner. They don't need the app.", style: c.subText)],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
-      ),
-    );
-    if (save != true || name.text.trim().isEmpty) return;
-    try {
-      if (person == null) {
-        final res = await api.post<Map<String, dynamic>>('/api/people', {'name': name.text.trim(), 'relation': relation.text.trim()});
-        await _load();
-        if (mounted) await _selfie(Person(Map<String, dynamic>.from(res['person'] as Map)));
-      } else {
-        await api.patch<dynamic>('/api/people/${person.id}', {'name': name.text.trim(), 'relation': relation.text.trim()});
-        _load();
-      }
-    } on ApiException catch (e) {
-      if (mounted) toast(context, e.message, error: true);
-    }
-  }
+      );
+      return PageScroll(
+        gap: 18,
+        onRefresh: _load,
+        children: [
+          const Padding(padding: EdgeInsets.only(top: 6), child: Heading('Faces we look for', size: 32)),
+          if (_people.old) OldNews(onRetry: _load),
+          if (wide)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: SheetBody(you, gap: 18)),
+                const SizedBox(width: 26),
+                Expanded(child: fam),
+              ],
+            )
+          else ...[...you, fam],
+        ],
+      );
+    },
+  );
+}
 
-  Future<void> _remove(Person person) async {
-    if (!await confirm(
-      context,
-      title: 'Remove ${person.name}?',
-      body: 'Their photo and matches are deleted. Photos themselves stay in the events.',
-      action: 'Remove',
-      danger: true,
-    )) {
-      return;
-    }
-    try {
-      await api.delete<dynamic>('/api/people/${person.id}');
-      _load();
-    } on ApiException catch (e) {
-      if (mounted) toast(context, e.message, error: true);
-    }
-  }
+/// You, in the viewfinder, and where you were found.
+class _You extends StatelessWidget {
+  const _You({required this.person, required this.found, required this.onSelfie, required this.onEvent});
+  final Person person;
+  final Found? found;
+  final VoidCallback onSelfie;
+  final ValueChanged<String> onEvent;
 
   @override
   Widget build(BuildContext context) {
-    final p = DsColors.of(context);
-    final people = _people;
-    final self = people?.where((x) => x.isSelf).firstOrNull;
-    final family = people?.where((x) => !x.isSelf).toList() ?? [];
-    return Scaffold(
-      appBar: AppBar(title: const Text('People')),
-      floatingActionButton: FloatingActionButton.extended(icon: const Icon(Icons.person_add_alt), label: const Text('Add family'), onPressed: () => _edit()),
-      body: people == null
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(Ds.pagePad(context), 0, Ds.pagePad(context), 96),
-                children: [
-                  Text(
-                    'InFrame finds these faces in every event you\'re part of. Selfies are only used for matching and never shown to other guests.',
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.tx3),
-                  ),
-                  const SizedBox(height: 16),
-                  if (self != null)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Row(
-                          children: [
-                            PersonAvatar(name: self.name, url: self.selfieUrl, size: 72, cacheKey: self.selfieCacheKey),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('You', style: Theme.of(context).textTheme.labelMedium!.copyWith(color: p.ac)),
-                                  const SizedBox(height: 2),
-                                  Text(self.name, style: Theme.of(context).textTheme.titleMedium),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    self.hasSelfie
-                                        ? 'Found in ${plural(self.matchCount, 'photo')} so far.'
-                                        : "No selfie yet — we can't find your photos without one.",
-                                    style: Theme.of(context).textTheme.bodySmall!.copyWith(color: self.hasSelfie ? p.tx3 : p.warn, fontFeatures: Ds.tabular),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  FilledButton.icon(
-                                    style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 16)),
-                                    icon: const Icon(Icons.photo_camera_front_outlined, size: 18),
-                                    label: Text(self.hasSelfie ? 'Retake selfie' : 'Take a selfie'),
-                                    onPressed: () => _selfie(self),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+    final c = context.ds, has = person.hasSelfie, total = found?.total ?? person.matchCount;
+    final events = (found?.events ?? const <FoundEvent>[]).where((e) => e.count > 0).toList()..sort((a, b) => b.count.compareTo(a.count));
+    // Four at most have a colour of their own; the rest share the last.
+    final shown = events.take(events.length > 4 ? 3 : 4).toList(), rest = events.skip(shown.length).fold(0, (n, e) => n + e.count);
+    final colors = c.look == DsLook.clean
+        ? [Colors.white, Colors.white.withValues(alpha: .62), Colors.white.withValues(alpha: .34), c.hk]
+        : [c.ht, c.a, c.ht.withValues(alpha: .42), c.hk];
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: c.hero, borderRadius: BorderRadius.circular(28)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Viewfinder(
+                size: 128,
+                color: c.ht,
+                child: has ? Avatar.person(person, size: 102) : DsIcon(Ic.user, size: 60, stroke: 1.4, color: c.ht),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${firstName(person.name)}, you', style: c.h(26, color: c.ht)),
+                    const SizedBox(height: 3),
+                    Text(
+                      !has
+                          ? 'No selfie yet, so we can\'t find your photos'
+                          : total == 0
+                          ? 'Not found in any photo yet. We keep looking'
+                          : 'Found in ${plural(total, 'photo')}',
+                      style: c.t(14, color: c.hs),
                     ),
-                  const SizedBox(height: 24),
-                  Text('Family', style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Kids, parents, partner — find their photos too, even without an account.',
-                    style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.tx3),
-                  ),
-                  const SizedBox(height: 12),
-                  if (family.isEmpty)
-                    OutlinedButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.face_outlined, size: 18), label: const Text('Add a family member'))
-                  else
-                    for (final person in family) ...[
-                      Card(
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-                          leading: PersonAvatar(name: person.name, url: person.selfieUrl, size: 48, cacheKey: person.selfieCacheKey),
-                          title: Text(person.name, style: Theme.of(context).textTheme.titleSmall),
-                          subtitle: Text(
-                            [
-                              if (person.relation != null && person.relation!.isNotEmpty) person.relation!,
-                              person.hasSelfie ? plural(person.matchCount, 'photo') : 'No photo yet — tap the camera',
-                            ].join(' · '),
-                            style: TextStyle(fontFeatures: Ds.tabular, color: person.hasSelfie ? null : p.warn),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(tooltip: 'Photo of ${person.name}', icon: const Icon(Icons.photo_camera_outlined), onPressed: () => _selfie(person)),
-                              PopupMenuButton<String>(
-                                tooltip: 'Options for ${person.name}',
-                                onSelected: (a) => a == 'edit' ? _edit(person) : _remove(person),
-                                itemBuilder: (_) => [
-                                  const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                                  PopupMenuItem(
-                                    value: 'remove',
-                                    child: Text('Remove', style: TextStyle(color: p.crit)),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (has && events.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            ExcludeSemantics(
+              child: SizedBox(
+                height: 14,
+                child: Row(
+                  children: [
+                    for (final (i, n) in [for (final e in shown) e.count, if (rest > 0) rest].indexed) ...[
+                      if (i > 0) const SizedBox(width: 3),
+                      Expanded(
+                        flex: n * 100 ~/ total + 4,
+                        child: Play(
+                          delay: Duration(milliseconds: i * 90),
+                          duration: const Duration(milliseconds: 500),
+                          curve: Ds.settle,
+                          child: DecoratedBox(decoration: BoxDecoration(color: colors[i], borderRadius: BorderRadius.circular(5)), child: const SizedBox.expand()),
+                          builder: (_, t, child) => Transform(transform: Matrix4.diagonal3Values(t, 1, 1), child: child),
                         ),
                       ),
-                      const SizedBox(height: 8),
                     ],
-                ],
+                  ],
+                ),
               ),
             ),
+            const SizedBox(height: 6),
+            for (final (i, e) in shown.indexed)
+              _BarLine(
+                color: colors[i],
+                label: e.name,
+                n: e.count,
+                onTap: () => onEvent(e.id),
+              ),
+            if (rest > 0) _BarLine(color: colors[3], label: plural(events.length - shown.length, 'more event'), n: rest),
+          ],
+          const SizedBox(height: 14),
+          Btn(has ? 'Take a new selfie' : 'Take a selfie', icon: Ic.cam, kind: BtnKind.hero, onTap: onSelfie),
+        ],
+      ),
+    );
+  }
+}
+
+class _BarLine extends StatelessWidget {
+  const _BarLine({required this.color, required this.label, required this.n, this.onTap});
+  final Color color;
+  final String label;
+  final int n;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.ds;
+    return Press(
+      to: .98,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Row(
+          children: [
+            Container(width: 12, height: 12, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4))),
+            const SizedBox(width: 10),
+            Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: c.t(14, color: c.ht))),
+            const SizedBox(width: 10),
+            Text(num0(n), style: c.t(14, w: FontWeight.w700, color: c.ht).copyWith(fontFeatures: Ds.tabular)),
+            const SizedBox(width: 6),
+            SizedBox(width: 16, child: onTap == null ? null : DsIcon(Ic.next, size: 16, color: c.ht)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Relative extends StatelessWidget {
+  const _Relative(this.p, {required this.onOptions, required this.onGo});
+  final Person p;
+  final VoidCallback onOptions, onGo;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.ds;
+    return Card1(
+      pad: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              width: 84,
+              height: 100,
+              color: c.a,
+              child: p.selfieUrl != null
+                  ? NetPic(p.selfieUrl, cacheKey: p.selfieCacheKey, align: const Alignment(0, -.6), decodeWidth: 100)
+                  : Center(child: MediaQuery.withNoTextScaling(child: Text(initials(p.name).characters.first, style: c.h(34, color: c.at)))),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: c.h(21))),
+                    IconBtn(Ic.more, label: 'Options for ${p.name}', stroke: 3.4, onTap: onOptions),
+                  ],
+                ),
+                Text(p.relation?.isNotEmpty == true ? p.relation! : 'Family', style: c.subText),
+                TextLink(
+                  !p.hasSelfie
+                      ? 'Add a photo'
+                      : p.matchCount > 0
+                      ? plural(p.matchCount, 'photo')
+                      : 'Still looking',
+                  trailingIcon: Ic.next,
+                  onTap: onGo,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

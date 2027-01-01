@@ -7,9 +7,14 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../api/api.dart';
+import '../state/changes.dart';
+import '../state/prefs.dart';
 
 /// Where one file is on its way into an event.
 enum UploadStage { queued, uploading, received, storing, processing, findingFaces, done, failed }
+
+/// Why one didn't go, as far as the words on screen care.
+enum UploadTrouble { network, storage, tooBig, other }
 
 /// One file the user picked, from "waiting" to "faces matched".
 class UploadEntry {
@@ -29,7 +34,11 @@ class UploadEntry {
     this.photoId,
     this.faces,
     this.matches = 0,
+    this.hasMe = false,
     this.error,
+    this.trouble = UploadTrouble.other,
+    this.takenAt,
+    this.batch = 0,
   });
 
   String taskId;
@@ -51,7 +60,17 @@ class UploadEntry {
   String? photoId;
   int? faces;
   int matches;
+
+  /// You're in it.
+  bool hasMe;
   String? error;
+  UploadTrouble trouble;
+
+  /// When a video was taken, by the phone's own clock (`2027-01-26T18:21:00`): video files seldom say.
+  final String? takenAt;
+
+  /// Files added together share this.
+  final int batch;
 
   bool get active => stage == UploadStage.queued || stage == UploadStage.uploading;
   bool get onServer =>
@@ -74,7 +93,11 @@ class UploadEntry {
     'photoId': photoId,
     'faces': faces,
     'matches': matches,
+    'hasMe': hasMe,
     'error': error,
+    'trouble': trouble.name,
+    'takenAt': takenAt,
+    'batch': batch,
   };
 
   static UploadEntry fromJson(Map<String, dynamic> j) => UploadEntry(
@@ -92,7 +115,11 @@ class UploadEntry {
     photoId: j['photoId'] as String?,
     faces: (j['faces'] as num?)?.toInt(),
     matches: (j['matches'] as num?)?.toInt() ?? 0,
+    hasMe: j['hasMe'] == true,
     error: j['error'] as String?,
+    trouble: UploadTrouble.values.asNameMap()[j['trouble']] ?? UploadTrouble.other,
+    takenAt: j['takenAt'] as String?,
+    batch: (j['batch'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -106,6 +133,7 @@ class PickedMedia {
     required this.isVideo,
     required this.mimeType,
     required this.modifiedAt,
+    this.takenAt,
   });
   final String assetId;
   final String uri;
@@ -114,6 +142,7 @@ class PickedMedia {
   final bool isVideo;
   final String mimeType;
   final int modifiedAt;
+  final String? takenAt;
 
   /// "Same file" fingerprint for duplicate checks: name + size + last-modified.
   String get key => '${name.toLowerCase()}|$size|$modifiedAt';
@@ -141,8 +170,34 @@ class Uploads extends ChangeNotifier {
   Timer? _saveTimer;
   File? _store;
 
+  /// Told once when everything that was added together has settled.
+  void Function(List<UploadEntry> batch)? onSettled;
+  final _settling = <int>{};
+  DateTime _lastMove = DateTime.now();
+  bool _mobileOnce = false;
+
   List<UploadEntry> forEvent(String eventId) => _entries.where((e) => e.eventId == eventId).toList();
   bool get busy => _entries.any((e) => e.active);
+
+  /// The files last added, in the order they were picked. Empty once they've been seen and cleared.
+  List<UploadEntry> get latest {
+    if (_entries.isEmpty) return const [];
+    final id = _entries.fold(0, (n, e) => e.batch > n ? e.batch : n);
+    return _entries.where((e) => e.batch == id).toList();
+  }
+
+  /// Everything is queued and the phone is holding it back until there's Wi-Fi.
+  bool get waitingForWifi =>
+      prefs.wifiOnly && !_mobileOnce && busy && !_entries.any((e) => e.stage == UploadStage.uploading) && DateTime.now().difference(_lastMove) > const Duration(seconds: 6);
+
+  @visibleForTesting
+  void seed(List<UploadEntry> entries, {DateTime? lastMove}) {
+    _entries
+      ..clear()
+      ..addAll(entries);
+    if (lastMove != null) _lastMove = lastMove;
+    notifyListeners();
+  }
 
   Future<void> init() async {
     if (_started) return;
@@ -161,8 +216,32 @@ class Uploads extends ChangeNotifier {
     );
     downloader.updates.listen(_onUpdate);
     await _load();
+    await _applyWifi();
+    var wifiOnly = prefs.wifiOnly;
+    prefs.addListener(() {
+      if (prefs.wifiOnly == wifiOnly) return;
+      wifiOnly = prefs.wifiOnly;
+      unawaited(_applyWifi());
+      notifyListeners();
+    });
     await downloader.start(autoCleanDatabase: true);
     _ensurePolling();
+  }
+
+  /// Holds uploads back until there's Wi-Fi, or lets them go, including any already waiting.
+  Future<void> _applyWifi() async {
+    try {
+      await FileDownloader().requireWiFi(prefs.wifiOnly && !_mobileOnce ? RequireWiFi.forAllTasks : RequireWiFi.forNoTasks);
+    } catch (e) {
+      debugPrint('uploads: could not set the Wi-Fi rule: $e');
+    }
+  }
+
+  /// "Use mobile data", for what's waiting now. The next lot waits for Wi-Fi again.
+  Future<void> useMobileData() async {
+    _mobileOnce = true;
+    notifyListeners();
+    await _applyWifi();
   }
 
   // ─── Queueing ──────────────────────────────────────────────────────────
@@ -191,6 +270,10 @@ class Uploads extends ChangeNotifier {
 
   Future<void> add(String eventId, List<PickedMedia> files, {String? folderId}) async {
     final ticket = await _ticket(eventId);
+    // Added while others are still going: they're one lot.
+    final running = latest;
+    final batch = running.any((e) => !e.finished) ? running.first.batch : DateTime.now().millisecondsSinceEpoch;
+    _lastMove = DateTime.now();
     final seen = <String>{};
     final fresh = <UploadEntry>[];
     for (final f in files) {
@@ -207,12 +290,16 @@ class Uploads extends ChangeNotifier {
           mimeType: f.mimeType,
           modifiedAt: f.modifiedAt,
           folderId: folderId,
+          takenAt: f.takenAt,
+          batch: batch,
         ),
       );
     }
     _entries.addAll(fresh);
+    _settling.add(batch);
     notifyListeners();
     _save();
+    _ensurePolling();
     final ok = await FileDownloader().enqueueAll(fresh.map((e) => _task(e, ticket)));
     for (final (i, queued) in ok.indexed) {
       if (!queued) _fail(fresh[i], "Couldn't start this upload.");
@@ -222,6 +309,8 @@ class Uploads extends ChangeNotifier {
   }
 
   Future<void> retry(UploadEntry e) async {
+    _settling.add(e.batch);
+    _lastMove = DateTime.now();
     if (e.photoId != null) {
       try {
         // It reached the server; ask the server to redo its part.
@@ -257,6 +346,21 @@ class Uploads extends ChangeNotifier {
     _save();
   }
 
+  /// Files that didn't go and are staying on the phone.
+  void leaveOut(Iterable<UploadEntry> out) {
+    final gone = out.toSet();
+    _entries.removeWhere(gone.contains);
+    notifyListeners();
+    _save();
+  }
+
+  /// Changed their mind about leaving those out.
+  void putBack(List<UploadEntry> back) {
+    _entries.addAll(back.where((e) => !_entries.contains(e)));
+    notifyListeners();
+    _save();
+  }
+
   void clearFinished(String eventId) {
     _entries.removeWhere((e) => e.eventId == eventId && e.finished);
     notifyListeners();
@@ -275,7 +379,7 @@ class Uploads extends ChangeNotifier {
   UploadTask _task(UploadEntry e, String ticket) => UriUploadTask(
     taskId: e.taskId,
     url: '${api.baseUrl}/api/events/${e.eventId}/photos',
-    urlQueryParameters: {'modifiedAt': '${e.modifiedAt}', if (e.folderId != null) 'folderId': e.folderId!},
+    urlQueryParameters: {'modifiedAt': '${e.modifiedAt}', if (e.folderId != null) 'folderId': e.folderId!, if (e.isVideo && e.takenAt != null) 'takenAt': e.takenAt!},
     fileUri: Uri.parse(e.uri),
     filename: e.name,
     mimeType: e.mimeType,
@@ -306,6 +410,7 @@ class Uploads extends ChangeNotifier {
     if (update.task.group != group) return;
     final e = _entries.where((x) => x.taskId == update.task.taskId).firstOrNull;
     if (e == null) return;
+    _lastMove = DateTime.now();
     switch (update) {
       case TaskProgressUpdate(:final progress):
         if (progress >= 0 && progress <= 1 && e.active) {
@@ -322,7 +427,11 @@ class Uploads extends ChangeNotifier {
           case TaskStatus.complete:
             _received(e, update.responseBody);
           case TaskStatus.failed || TaskStatus.notFound:
-            _fail(e, _errorFrom(update));
+            _fail(e, _errorFrom(update), switch (update) {
+              _ when update.responseStatusCode == 413 => UploadTrouble.tooBig,
+              _ when update.exception is TaskConnectionException => UploadTrouble.network,
+              _ => UploadTrouble.other,
+            });
           case TaskStatus.canceled:
             _fail(e, 'Cancelled.');
           case TaskStatus.paused:
@@ -331,6 +440,7 @@ class Uploads extends ChangeNotifier {
     }
     notifyListeners();
     _save();
+    _settle();
   }
 
   void _received(UploadEntry e, String? body) {
@@ -357,16 +467,33 @@ class Uploads extends ChangeNotifier {
         /* not JSON */
       }
     }
-    if (u.responseStatusCode == 401 || u.responseStatusCode == 403) return 'Upload pass expired — tap retry.';
+    if (u.responseStatusCode == 401 || u.responseStatusCode == 403) return 'This took too long to start. Try it again.';
     if (u.exception is TaskConnectionException) return "Couldn't reach the server.";
     if (u.exception is TaskFileSystemException) return 'This file is no longer on the phone.';
     return u.exception?.description ?? 'Upload failed.';
   }
 
-  void _fail(UploadEntry e, String message) {
+  void _fail(UploadEntry e, String message, [UploadTrouble trouble = UploadTrouble.other]) {
     e
       ..stage = UploadStage.failed
+      ..trouble = trouble
       ..error = message;
+  }
+
+  /// Says so once when a lot has nowhere left to go, and tells the tabs to look again.
+  void _settle() {
+    for (final id in _settling.toList()) {
+      final lot = _entries.where((e) => e.batch == id).toList();
+      if (lot.any((e) => !e.finished)) continue;
+      _settling.remove(id);
+      if (lot.isEmpty) continue;
+      if (_mobileOnce && !busy) {
+        _mobileOnce = false;
+        unawaited(_applyWifi());
+      }
+      changes.bump();
+      onSettled?.call(lot);
+    }
   }
 
   // ─── Server-side progress ─────────────────────────────────────────────
@@ -378,7 +505,9 @@ class Uploads extends ChangeNotifier {
   Future<void> _check() async {
     final tracking = _entries.where((e) => e.onServer).toList();
     if (tracking.isEmpty) {
-      if (!busy) {
+      if (busy) {
+        notifyListeners(); // "Waiting for Wi-Fi" shows by itself
+      } else {
         _poll?.cancel();
         _poll = null;
       }
@@ -394,6 +523,7 @@ class Uploads extends ChangeNotifier {
       }
       notifyListeners();
       _save();
+      _settle();
     } on ApiException {
       // next tick
     }
@@ -402,17 +532,18 @@ class Uploads extends ChangeNotifier {
   void _apply(UploadEntry e, Map s) {
     final status = s['status'], face = s['faceStatus'], stage = s['stage'];
     if (status == 'failed') {
-      _fail(e, '${s['error'] ?? 'Processing failed.'}');
+      _fail(e, '${s['error'] ?? 'Processing failed.'}', UploadTrouble.storage);
     } else if (face == 'done') {
       e
         ..stage = UploadStage.done
         ..faces = (s['faceCount'] as num?)?.toInt()
         ..matches = (s['matchCount'] as num?)?.toInt() ?? 0
+        ..hasMe = (s['people'] as List?)?.any((p) => p is Map && p['kind'] == 'self') ?? false
         ..error = null;
     } else if (face == 'failed') {
       e
         ..stage = UploadStage.done
-        ..error = 'Saved · face scan failed';
+        ..error = "Added, but we couldn't look for faces";
     } else if (face == 'skipped' && status == 'ready') {
       e
         ..stage = UploadStage.done
@@ -436,6 +567,7 @@ class Uploads extends ChangeNotifier {
       if (!await f.exists()) return;
       final list = jsonDecode(await f.readAsString()) as List;
       _entries.addAll(list.map((j) => UploadEntry.fromJson(Map<String, dynamic>.from(j as Map))));
+      _settling.addAll({for (final e in _entries) if (!e.finished) e.batch});
       // Anything that was mid-upload is picked up again by the native queue
       // (start() replays updates that happened while the app was closed).
       notifyListeners();

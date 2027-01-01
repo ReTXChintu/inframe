@@ -4,9 +4,11 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 
 import '../screens/event_screen.dart';
+import '../widgets/ds/toast.dart';
+import '../widgets/storage.dart';
+import 'nav.dart';
 
-/// The app's navigator, for opening screens from outside the widget tree (links, notifications).
-final appNavigatorKey = GlobalKey<NavigatorState>();
+export 'nav.dart' show appNavigatorKey;
 
 /// The event a link points at, or null for a link InFrame doesn't open.
 ///
@@ -24,6 +26,21 @@ String? eventIdFromLink(Uri uri) {
   return segments[1];
 }
 
+/// What part of an event a link asks for: `?view=me|favorites|uploads`, `?view=person&personId=…`,
+/// `?play=recap`. Anything else opens the event as usual.
+({String? view, String? personId, bool recap}) eventPartFromLink(Uri uri) {
+  final q = uri.queryParameters;
+  final view = q['view'], person = q['personId'];
+  final known = const {'me', 'favorites', 'uploads'}.contains(view) || (view == 'person' && (person?.isNotEmpty ?? false));
+  return (view: known ? view : null, personId: view == 'person' && known ? person : null, recap: q['play'] == 'recap');
+}
+
+/// `inframe://app/storage?storage=connected`: Google's page finished, and how it went.
+String? storageReturnFromLink(Uri uri) {
+  if (uri.scheme != 'inframe' || uri.host != 'app' || uri.pathSegments.firstOrNull != 'storage') return null;
+  return uri.queryParameters['storage'] ?? '';
+}
+
 /// Opens incoming event links: from Trippin (`inframe://app/events/ID`, which works whether or not
 /// the App Link is verified), from the website's event pages (verified against
 /// https://in-frame.duckdns.org/.well-known/assetlinks.json) and from notifications. A link that
@@ -33,7 +50,7 @@ class DeepLinks {
   static final DeepLinks instance = DeepLinks._();
 
   StreamSubscription<Uri>? _sub;
-  String? _pendingEvent;
+  Uri? _pending;
   bool _ready = false;
 
   /// Listens for links: the one that launched the app, and any while it runs.
@@ -48,11 +65,21 @@ class DeepLinks {
 
   /// Opens what [uri] points at, now or once signed in.
   void open(Uri uri) {
-    final event = eventIdFromLink(uri);
-    if (event == null) return;
-    _pendingEvent = event;
+    final how = storageReturnFromLink(uri);
+    if (how != null) {
+      // Back to whatever was open: it looks at the accounts again.
+      StorageReturn.instance.back();
+      final overlay = appNavigatorKey.currentState?.overlay?.context;
+      if (overlay != null) say(overlay, driveReturnText(how));
+      return;
+    }
+    if (eventIdFromLink(uri) == null) return;
+    _pending = uri;
     _flush();
   }
+
+  /// A link that opens as soon as someone is signed in.
+  bool get waiting => _pending != null;
 
   /// The home screen is up (signed in): open anything waiting.
   void attach() {
@@ -64,10 +91,11 @@ class DeepLinks {
   void detach() => _ready = false;
 
   void _flush() {
-    final event = _pendingEvent;
+    final uri = _pending;
     final navigator = appNavigatorKey.currentState;
-    if (event == null || !_ready || navigator == null) return;
-    _pendingEvent = null;
-    navigator.push(MaterialPageRoute(builder: (_) => EventScreen(eventId: event)));
+    if (uri == null || !_ready || navigator == null) return;
+    _pending = null;
+    final part = eventPartFromLink(uri);
+    navigator.push(MaterialPageRoute(builder: (_) => EventScreen(eventId: eventIdFromLink(uri)!, view: part.view, personId: part.personId, playRecap: part.recap)));
   }
 }

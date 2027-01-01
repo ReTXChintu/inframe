@@ -3,85 +3,78 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/models.dart';
 import '../theme.dart';
-import 'common.dart';
+import 'ds/ds.dart';
 
-/// "Planned in Trippin" (opens the trip) while the event is linked to a
-/// Trippin trip; "Was linked to Trippin" after the trip stopped sharing.
-/// An accent badge (§7.4) with a trailing arrow when it's a link.
+Future<void> openTrippin(BuildContext context, String url) async {
+  var opened = false;
+  try {
+    opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  } catch (_) {
+    // not a launchable link
+  }
+  if (!opened && context.mounted) say(context, "Couldn't open Trippin");
+}
+
+/// "Planned in Trippin" (opens the trip) while the event is linked to a Trippin trip; "Was linked
+/// to Trippin" after the trip stopped sharing. [short]: "Trip plan", where there's little room.
 class TrippinChip extends StatelessWidget {
-  const TrippinChip(this.link, {super.key});
+  const TrippinChip(this.link, {super.key, this.short = false});
   final ExternalLink link;
+  final bool short;
 
   @override
   Widget build(BuildContext context) {
-    if (!link.linked) return const DsBadge('Was linked to Trippin', icon: Icons.link_off, tone: DsTone.outline);
+    final c = context.ds;
+    Widget chip(String text, String icon, {bool quiet = false}) => Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DsIcon(icon, size: 18, color: quiet ? c.sub : c.ink),
+          const SizedBox(width: 6),
+          Flexible(child: Text(text, style: c.t(13.5, w: FontWeight.w600, color: quiet ? c.sub : c.ink, height: 1.2))),
+        ],
+      ),
+    );
+    if (!link.linked) return chip('Was linked to Trippin', Ic.trip, quiet: true);
     final url = link.url;
-    if (url == null) return const DsBadge('Planned in Trippin', tone: DsTone.accent, icon: Icons.luggage_outlined);
-    final p = DsColors.of(context);
     return Semantics(
-      button: true,
-      link: true,
+      button: url != null,
+      link: url != null,
       child: Material(
-        color: p.acSoft,
-        borderRadius: BorderRadius.circular(Ds.rSm),
+        color: c.soft,
+        borderRadius: BorderRadius.circular(99),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: BorderRadius.circular(Ds.rSm),
-          onTap: () async {
-            var opened = false;
-            try {
-              opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-            } catch (_) {
-              // not a launchable link
-            }
-            if (!opened && context.mounted) toast(context, "Couldn't open Trippin.", error: true);
-          },
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 28),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.luggage_outlined, size: 14, color: p.ac),
-                const SizedBox(width: 6),
-                Text(
-                  'Planned in Trippin',
-                  style: TextStyle(fontFamily: Ds.sans, color: p.ac, fontSize: 12, height: 16 / 12, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(width: 4),
-                Icon(Icons.north_east, size: 14, color: p.ac),
-              ],
-            ),
-          ),
+          onTap: url == null ? null : () => openTrippin(context, url),
+          child: chip(short ? 'Trip plan' : 'Planned in Trippin', Ic.trip),
         ),
       ),
     );
   }
 }
 
-/// The event has no storage folder yet. The owner gets the way to connect
-/// one; everyone else learns why there are no photos. An info callout (§7.5).
+/// The event has no place for its photos yet. The owner gets the way to pick one; everyone else
+/// learns why there are no photos.
 class StoragePendingBanner extends StatelessWidget {
   const StoragePendingBanner({super.key, required this.isOwner, this.onConnect});
   final bool isOwner;
   final VoidCallback? onConnect;
 
   @override
-  Widget build(BuildContext context) {
-    return DsCallout(
-      icon: Icons.create_new_folder_outlined,
-      tone: isOwner ? DsTone.warn : DsTone.accent,
-      title: isOwner ? 'Connect a folder to start adding photos' : 'No photos yet',
-      body: isOwner
-          ? "Pick a Google Drive or MEGA folder for this event's photos. Everyone can add photos once it's connected."
-          : 'Photos will appear once the owner connects a folder.',
-      action: isOwner && onConnect != null
-          ? FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 16)),
-              icon: const Icon(Icons.folder_open_outlined, size: 18),
-              label: const Text('Connect a folder'),
-              onPressed: onConnect,
-            )
-          : null,
-    );
-  }
+  Widget build(BuildContext context) => Note(
+    lead: const DsIcon(Ic.folder),
+    bold: isOwner ? 'Pick where photos are kept' : 'No photos yet',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          isOwner ? 'Your own Google Drive or MEGA. Nobody can add photos until you do.' : 'Photos will appear once the owner picks where to keep them.',
+          style: context.ds.t(13),
+        ),
+        if (isOwner && onConnect != null) ...[const SizedBox(height: 10), Btn('Pick a place', small: true, onTap: onConnect), const SizedBox(height: 4)],
+      ],
+    ),
+  );
 }

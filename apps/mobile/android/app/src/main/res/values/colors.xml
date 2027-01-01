@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#17161B</color>
+    <color name="ic_launcher_background">#FF5C86</color>
+    <!-- Behind the icon while the app starts: the page colour of the Pop look (Night's when the phone is dark). -->
+    <color name="launch_background">#FFF6F7</color>
 </resources>
