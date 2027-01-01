@@ -1,13 +1,19 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-look="pop">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)" />
-    <meta name="description" content="Shared event albums that find every photo you're in." />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="Everyone's photos from your trip, wedding or party in one album, and the ones you're in found for you." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>InFrame</title>
+    <script>
+      // The chosen look before the first paint, so Night never flashes white (see src/lib/look.ts).
+      try {
+        var l = localStorage.getItem("inframe:look") || (localStorage.getItem("inframe:theme") === "dark" ? "night" : "pop");
+        if (l === "night" || l === "clean") document.documentElement.dataset.look = l;
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

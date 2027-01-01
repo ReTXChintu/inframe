@@ -65,7 +65,7 @@ function refreshEvent(eventId: string) {
   );
 }
 
-const previewable = (f: File) => /^image\/(jpeg|png|webp|gif|avif)$/.test(f.type);
+export const previewable = (f: File) => /^image\/(jpeg|png|webp|gif|avif)$/.test(f.type);
 export const isVideoFile = (f: File) =>
   f.type.startsWith("video/") || /\.(mp4|m4v|mov|qt|webm|mkv|avi|3gp|3g2|mts|m2ts|mpe?g|wmv)$/i.test(f.name);
 
@@ -143,7 +143,7 @@ async function send(item: UploadItem) {
     // The server has it; a worker stores it in Drive/MEGA next. Safe to close the tab from here on.
     patch(item.key, { stage: "received", progress: 1, photoId: res.photo.id });
   } catch (err) {
-    patch(item.key, { stage: "failed", error: err instanceof ApiError ? err.message : "Upload failed." });
+    patch(item.key, { stage: "failed", error: err instanceof ApiError ? err.message : "It didn't go." });
   }
 }
 
@@ -176,6 +176,17 @@ export function clearFinished(eventId: string) {
   emit();
 }
 
+/** Didn't go, and won't be tried again. */
+export function leaveOut(keys: string[]) {
+  const out = new Set(keys);
+  items = items.filter((x) => {
+    const gone = out.has(x.key) && x.stage === "failed";
+    if (gone && x.previewUrl) URL.revokeObjectURL(x.previewUrl);
+    return !gone;
+  });
+  emit();
+}
+
 export function cancelQueued(eventId: string) {
   items = items.filter((x) => !(x.eventId === eventId && x.stage === "queued"));
   emit();
@@ -196,7 +207,7 @@ function applyStatus(s: StatusEvent) {
   const item = items.find((x) => x.photoId === s.photoId);
   if (!item || item.stage === "done") return;
   if (s.status === "failed" || s.faceStatus === "failed") {
-    patch(item.key, { stage: s.status === "failed" ? "failed" : "done", error: s.error ?? "Processing failed.", faceCount: null });
+    patch(item.key, { stage: s.status === "failed" ? "failed" : "done", error: s.error ?? "We couldn't read this file.", faceCount: null });
   } else if (s.faceStatus === "done") {
     patch(item.key, { stage: "done", faceCount: s.faceCount ?? 0, matchCount: s.matchCount ?? 0, error: null });
   } else if (s.faceStatus === "skipped" && s.status === "ready") {
@@ -234,21 +245,28 @@ function wire() {
   }, 6000);
 }
 
-export function useUploads(eventId: string) {
+/** Every event's queue, for the pill that follows you around while files are going up. */
+export function useAllUploads() {
   wire();
-  const all = useSyncExternalStore(
+  return useSyncExternalStore(
     (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
     () => items,
   );
-  return all.filter((x) => x.eventId === eventId);
 }
+
+export const useUploads = (eventId: string) => useAllUploads().filter((x) => x.eventId === eventId);
+
+/** Still needs this tab: once the server has the bytes, the page can be closed. */
+export const isSending = (x: UploadItem) => x.stage === "queued" || x.stage === "uploading";
+/** Landed: the server has it and nothing went wrong. */
+export const isSafe = (x: UploadItem) => !isSending(x) && x.stage !== "failed";
 
 /** Warn before closing the tab mid-upload. */
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", (e) => {
-    if (items.some((x) => x.stage === "queued" || x.stage === "uploading")) e.preventDefault();
+    if (items.some(isSending)) e.preventDefault();
   });
 }

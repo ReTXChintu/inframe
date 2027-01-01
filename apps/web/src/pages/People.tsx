@@ -1,155 +1,253 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Pencil, Plus, ScanFace, Trash2 } from "lucide-react";
+import { Link, useSearchParams } from "react-router";
+import { useMutation } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { plural } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { firstName, num, plural } from "@/lib/format";
+import { useFound } from "@/lib/queries";
 import type { Person } from "@/lib/types";
 import { errorMessage, useFeedback } from "@/components/feedback";
-import { SelfieModal } from "@/components/SelfieCapture";
-import { Avatar, Button, Card, IconButton, IconTile, LinkButton, Modal, Spinner, TextField } from "@/components/ui";
+import { FamilyDrawer, usePeople, useRefreshFaces } from "@/components/Family";
+import type { IconName } from "@/components/icons";
+import { PhotoRows, useGallery } from "@/components/Photos";
+import { SelfieFlow } from "@/components/SelfieFlow";
+import { Avatar, Button, Corners, Drawer, ErrorNote, Ic, IconButton, LinkButton, PageHead, Pic, useTitle, Waiting } from "@/components/ui";
 
-/** You + family members, each with the selfie InFrame searches for. */
+type Option = [icon: IconName, label: string, run: () => void];
+
+/** The faces InFrame looks for: yours, and your family's. */
 export function PeoplePage() {
   const [params] = useSearchParams();
   const welcome = params.get("welcome") === "1";
-  const qc = useQueryClient();
+  const refresh = useRefreshFaces();
+  const { user } = useAuth();
   const { toast, confirm } = useFeedback();
-  const { data, isLoading } = useQuery({ queryKey: ["people"], queryFn: () => api<{ people: Person[] }>("/api/people").then((r) => r.people) });
+  const { data, error, isLoading, refetch } = usePeople();
   const [selfieFor, setSelfieFor] = useState<Person | null>(null);
   const [editing, setEditing] = useState<Person | "new" | null>(null);
+  const [options, setOptions] = useState<Person | null>(null);
+  const self = data?.find((p) => p.kind === "self");
+  const family = data?.filter((p) => p.kind === "family") ?? [];
+  const found = useFound(self?.hasSelfie ? self.id : undefined, { each: 5 }).data;
+  const lately = found?.events.flatMap((e) => e.photos).slice(0, 8) ?? [];
+  const g = useGallery(lately);
+  useTitle("Faces we look for");
 
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["people"] });
-    qc.invalidateQueries({ queryKey: ["event"] });
-    qc.invalidateQueries({ queryKey: ["photos"] });
-    qc.invalidateQueries({ queryKey: ["me"] });
-  };
   const removePerson = useMutation({
-    mutationFn: (id: string) => api(`/api/people/${id}`, { method: "DELETE" }),
-    onSuccess: refresh,
+    mutationFn: (p: Person) => api(`/api/people/${p.id}`, { method: "DELETE" }),
+    onSuccess: (_, p) => {
+      refresh();
+      toast(`${p.name} removed`);
+    },
     onError: (err) => toast(errorMessage(err), "error"),
   });
   const clearSelfie = useMutation({
-    mutationFn: (id: string) => api(`/api/people/${id}/selfie`, { method: "DELETE" }),
+    mutationFn: (p: Person) => api(`/api/people/${p.id}/selfie`, { method: "DELETE" }),
     onSuccess: refresh,
     onError: (err) => toast(errorMessage(err), "error"),
   });
 
-  if (isLoading || !data) return <div className="flex justify-center py-24"><Spinner /></div>;
-  const self = data.find((p) => p.kind === "self");
-  const family = data.filter((p) => p.kind === "family");
+  if (isLoading) return <Waiting heights={[60, 380]} label="Loading the faces we look for" />;
+  if (!data) {
+    return (
+      <ErrorNote
+        action={
+          <Button kind="soft" size="sm" onClick={() => refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        {errorMessage(error)}
+      </ErrorNote>
+    );
+  }
+
+  const askRemoveSelfie = async (p: Person) => {
+    const ok = await confirm({
+      title: p.kind === "self" ? "Remove your selfie?" : `Remove the photo of ${p.name}?`,
+      body: "We stop looking in every event until there's a new one. The photos stay where they are.",
+      confirmLabel: "Remove",
+      cancelLabel: "Keep",
+      danger: true,
+    });
+    if (ok) clearSelfie.mutate(p);
+  };
+  const askRemove = async (p: Person) => {
+    if (await confirm({ title: `Remove ${p.name}?`, body: "Their photo here goes, and we stop looking for them. The photos stay in the events.", confirmLabel: "Remove", cancelLabel: "Keep", danger: true })) removePerson.mutate(p);
+  };
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-title-page">{welcome ? "Welcome to InFrame" : "People"}</h1>
-        <p className="mt-1 text-body-l text-tx2">
-          {welcome
-            ? "One last step: add a selfie so we can find the photos you're in. You can skip it and do it later."
-            : "InFrame finds these faces in every event you're part of. Selfies are only used for matching and never shown to other guests."}
-        </p>
-      </div>
-
-      {self && (
-        <Card className="p-5 sm:p-6">
-          <div className="flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
-            <Avatar name={self.name} src={self.selfieUrl} size={80} />
-            <div className="min-w-0 flex-1">
-              <p className="text-label text-tx2">You</p>
-              <h2 className="text-title-l">{self.name}</h2>
-              <p className="num mt-1 text-body text-tx2">
-                {self.hasSelfie ? `Found in ${plural(self.matchCount, "photo")} so far.` : "No selfie yet — we can't find your photos without one."}
-              </p>
+    <div className="col in1" style={{ gap: 26 }}>
+      <PageHead
+        title={welcome ? `Hello, ${firstName(user?.name ?? "") || "you"}` : "Faces we look for"}
+        sub={welcome ? "One thing before you start: show us your face once, and we find the photos you're in. You can do it later too." : "Selfies are only used to find photos. Other guests never see them."}
+        actions={
+          welcome && (
+            <LinkButton to="/" kind={self?.hasSelfie ? "p" : "soft"} size="tall">
+              {self?.hasSelfie ? "Go to my events" : "Skip for now"}
+            </LinkButton>
+          )
+        }
+      />
+      <div className="pplg">
+        {self && (
+          <section className="col" style={{ background: "var(--hero)", color: "var(--ht)", borderRadius: 32, padding: "clamp(20px, 2.6vw, 30px)", gap: 20 }}>
+            <div className="row wrap" style={{ gap: 20 }}>
+              <span className="vf" style={{ width: "clamp(120px, 15vw, 196px)", aspectRatio: 1 }}>
+                <Corners />
+                {self.selfieUrl ? <Avatar name={self.name} src={self.selfieUrl} size={100} style={{ width: "80%", height: "80%", fontSize: 52 }} /> : <Ic n="user" w={1.2} style={{ width: "50%", height: "50%" }} />}
+              </span>
+              <div className="col grow" style={{ gap: 4, flexBasis: 170 }}>
+                <h2 className="h" style={{ fontSize: "clamp(27px, 2.7vw, 38px)", overflowWrap: "anywhere" }}>
+                  {firstName(self.name)}, you
+                </h2>
+                <p className="num" style={{ color: "var(--hs)", fontSize: 16 }}>
+                  {!self.hasSelfie ? "No selfie yet, so we can't find your photos" : self.matchCount === 0 ? "Not found in any photo yet. We keep looking" : `Found in ${plural(self.matchCount, "photo")}`}
+                </p>
+              </div>
             </div>
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button icon={<Camera className="size-[18px]" />} onClick={() => setSelfieFor(self)}>
-                {self.hasSelfie ? "Retake selfie" : "Take a selfie"}
+            {found && found.events.length > 0 && (
+              <div className="col" style={{ gap: 2 }}>
+                {found.events.slice(0, 4).map((e) => (
+                  <Link key={e.id} to={`/events/${e.id}?view=me`} className="row" style={{ minHeight: 44 }}>
+                    <span className="dot" />
+                    <span className="el grow" style={{ fontWeight: 600 }}>
+                      {e.name}
+                    </span>
+                    <b className="num">{num(e.count)}</b>
+                    <Ic n="next" s={16} />
+                  </Link>
+                ))}
+                {found.events.length > 4 && (
+                  <Link to="/photos" className="row" style={{ minHeight: 44, fontWeight: 700 }}>
+                    {plural(found.events.length - 4, "more event")}
+                    <Ic n="next" s={16} />
+                  </Link>
+                )}
+              </div>
+            )}
+            <div className="row wrap" style={{ marginTop: "auto" }}>
+              <Button kind="hero" icon="cam" onClick={() => setSelfieFor(self)}>
+                {self.hasSelfie ? "Take a new selfie" : "Take a selfie"}
               </Button>
               {self.hasSelfie && (
-                <Button
-                  variant="ghost"
-                  onClick={async () => {
-                    if (await confirm({ title: "Remove your selfie?", body: "You'll stop being matched in photos until you add a new one.", confirmLabel: "Remove", danger: true })) clearSelfie.mutate(self.id);
-                  }}
-                >
-                  Remove
+                <Button kind="heroSoft" icon="trash" disabled={clearSelfie.isPending} onClick={() => askRemoveSelfie(self)}>
+                  Remove it
                 </Button>
               )}
             </div>
-          </div>
-        </Card>
-      )}
-
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <h2 className="text-title-section">Family</h2>
-          <p className="mt-0.5 text-body text-tx2">Kids, parents, partner — find their photos too, even if they don't have an account.</p>
-        </div>
-        <Button variant="secondary" icon={<Plus className="size-[18px]" />} onClick={() => setEditing("new")}>
-          Add
-        </Button>
-      </div>
-
-      {family.length === 0 ? (
-        <button
-          onClick={() => setEditing("new")}
-          className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-ln2 px-6 py-10 text-body text-tx2 transition-colors hover:bg-sf2"
-        >
-          <IconTile tone="muted"><ScanFace /></IconTile><span className="text-[13px] font-semibold text-ac">Add a family member</span>
-        </button>
-      ) : (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-3">
-          {family.map((p) => (
-            <li key={p.id}>
-              <Card className="flex items-center gap-3 p-4">
-                <Avatar name={p.name} src={p.selfieUrl} size={48} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-title-card">{p.name}</p>
-                  <p className="num truncate text-body-s text-tx3">
-                    {p.relation ? `${p.relation} · ` : ""}
-                    {p.hasSelfie ? plural(p.matchCount, "photo") : "No photo yet"}
-                  </p>
-                  {!p.hasSelfie && (
-                    <button onClick={() => setSelfieFor(p)} className="mt-1 text-[13px] font-semibold text-ac hover:underline">
-                      Add their photo
+          </section>
+        )}
+        <section className="fam" aria-label="Your family">
+          {family.map((p) => {
+            const cta = !p.hasSelfie ? "Add a photo" : p.matchCount > 0 ? plural(p.matchCount, "photo") : "Still looking";
+            const inside = p.selfieUrl ? (
+              <Pic src={p.selfieUrl} className="absolute inset-0" />
+            ) : (
+              <span className="h absolute inset-0 flex items-center justify-center" style={{ fontSize: 110 }} aria-hidden>
+                {p.name.trim()[0]?.toUpperCase()}
+              </span>
+            );
+            const face = { flex: 1, minHeight: 230, position: "relative", background: "var(--a)", color: "var(--at)", overflow: "hidden", display: "block", width: "100%" } as const;
+            return (
+              <article key={p.id} className="card col" style={{ padding: 0, overflow: "hidden", gap: 0, borderRadius: 32, minHeight: 380 }}>
+                {p.hasSelfie ? (
+                  <Link to={`/photos?who=${p.id}`} aria-label={`Photos of ${p.name}`} style={face}>
+                    {inside}
+                  </Link>
+                ) : (
+                  <button type="button" onClick={() => setSelfieFor(p)} aria-label={`Add a photo of ${p.name}`} style={face}>
+                    {inside}
+                  </button>
+                )}
+                <div className="col" style={{ padding: "14px 10px 14px 20px", gap: 4 }}>
+                  <div className="row sb">
+                    <span className="col grow" style={{ gap: 0 }}>
+                      <h2 className="h" style={{ fontSize: 26, overflowWrap: "anywhere" }}>
+                        {p.name}
+                      </h2>
+                      <span className="sub">{p.relation || "Family"}</span>
+                    </span>
+                    <IconButton label={`Options for ${p.name}`} onClick={() => setOptions(p)}>
+                      <Ic n="more" w={3.4} />
+                    </IconButton>
+                  </div>
+                  {p.hasSelfie ? (
+                    <Link to={`/photos?who=${p.id}`} className="lk num self-start">
+                      {cta}
+                      <Ic n="next" s={16} />
+                    </Link>
+                  ) : (
+                    <button type="button" className="lk self-start" onClick={() => setSelfieFor(p)}>
+                      {cta}
+                      <Ic n="next" s={16} />
                     </button>
                   )}
                 </div>
-                <div className="flex">
-                  {p.hasSelfie && (
-                    <IconButton label={`New photo of ${p.name}`} onClick={() => setSelfieFor(p)}>
-                      <Camera className="size-4" />
-                    </IconButton>
-                  )}
-                  <IconButton label={`Edit ${p.name}`} onClick={() => setEditing(p)}>
-                    <Pencil className="size-4" />
-                  </IconButton>
-                  <IconButton
-                    label={`Remove ${p.name}`}
-                    onClick={async () => {
-                      if (await confirm({ title: `Remove ${p.name}?`, body: "Their photo and matches are deleted. Photos themselves stay in the events.", confirmLabel: "Remove", danger: true })) removePerson.mutate(p.id);
-                    }}
-                  >
-                    <Trash2 className="size-4" />
-                  </IconButton>
-                </div>
-              </Card>
-            </li>
-          ))}
-        </ul>
+              </article>
+            );
+          })}
+          <button type="button" onClick={() => setEditing("new")} className="col" style={{ gap: 12, border: "2px dashed var(--line)", borderRadius: 32, padding: 22, justifyContent: "flex-end", minHeight: 220 }}>
+            <span className="ib" style={{ background: "var(--p)", color: "var(--pt)", width: 60, height: 60 }}>
+              <Ic n="plus" s={28} />
+            </span>
+            <span className="col" style={{ gap: 3 }}>
+              <b className="h" style={{ fontSize: 22 }}>
+                Add someone in your family
+              </b>
+              <span className="sub" style={{ fontSize: 14 }}>
+                Kids, parents, partner. They don't need the app.
+              </span>
+            </span>
+          </button>
+        </section>
+      </div>
+      {lately.length > 0 && (
+        <section className="col" style={{ gap: 12 }}>
+          <div className="row sb">
+            <h2 className="h2" style={{ fontSize: 28 }}>
+              Lately, you
+            </h2>
+            <Link to="/photos" className="lk">
+              All photos of you
+              <Ic n="next" s={18} />
+            </Link>
+          </div>
+          <PhotoRows photos={lately} g={g} maxRows={2} target={[240, 170]} label="Lately, you" />
+        </section>
       )}
+      {g.layer}
 
-      {welcome && (
-        <div className="flex justify-center gap-2 pt-2">
-          <LinkButton to="/" variant={self?.hasSelfie ? "primary" : "ghost"} size="lg">
-            {self?.hasSelfie ? "Go to my events" : "Skip for now"}
-          </LinkButton>
-        </div>
-      )}
-
-      <SelfieModal person={selfieFor} open={Boolean(selfieFor)} onClose={() => setSelfieFor(null)} />
-      <PersonEditor
+      <Drawer open={options !== null} onClose={() => setOptions(null)} title={options?.name ?? ""}>
+        {options && (
+          <div>
+            {(
+              [
+                ["edit", "Change name", () => setEditing(options)],
+                ["cam", options.hasSelfie ? "Use another photo" : "Add a photo", () => setSelfieFor(options)],
+                ...(options.hasSelfie ? [["eyeoff", "Take the photo away, stop looking", () => void askRemoveSelfie(options)] as Option] : []),
+                ["trash", `Remove ${options.name}`, () => void askRemove(options)],
+              ] satisfies Option[]
+            ).map(([icon, label, run]) => (
+                <button
+                  key={icon}
+                  type="button"
+                  className="line"
+                  style={{ fontWeight: 600, color: icon === "trash" ? "var(--bad)" : undefined }}
+                  onClick={() => {
+                    setOptions(null);
+                    run();
+                  }}
+                >
+                  <Ic n={icon} />
+                  {label}
+                </button>
+            ))}
+          </div>
+        )}
+      </Drawer>
+      <SelfieFlow open={Boolean(selfieFor)} person={selfieFor} onClose={() => setSelfieFor(null)} />
+      <FamilyDrawer
         person={editing}
         onClose={() => setEditing(null)}
         onCreated={(p) => {
@@ -158,59 +256,5 @@ export function PeoplePage() {
         }}
       />
     </div>
-  );
-}
-
-function PersonEditor({ person, onClose, onCreated }: { person: Person | "new" | null; onClose: () => void; onCreated: (p: Person) => void }) {
-  const qc = useQueryClient();
-  const { toast } = useFeedback();
-  const isNew = person === "new";
-  const [name, setName] = useState("");
-  const [relation, setRelation] = useState("");
-  const [lastPerson, setLastPerson] = useState<typeof person>(null);
-  if (person !== lastPerson) {
-    // Reset the form when a different person is opened.
-    setLastPerson(person);
-    setName(person && person !== "new" ? person.name : "");
-    setRelation(person && person !== "new" ? (person.relation ?? "") : "");
-  }
-
-  const save = useMutation({
-    mutationFn: () =>
-      isNew
-        ? api<{ person: Person }>("/api/people", { body: { name, relation } })
-        : api<{ person: Person }>(`/api/people/${(person as Person).id}`, { method: "PATCH", body: { name, relation } }),
-    onSuccess: ({ person: saved }) => {
-      qc.invalidateQueries({ queryKey: ["people"] });
-      if (isNew) onCreated(saved);
-      else onClose();
-    },
-    onError: (err) => toast(errorMessage(err), "error"),
-  });
-
-  return (
-    <Modal
-      open={person !== null}
-      onClose={onClose}
-      title={isNew ? "Add family member" : "Edit"}
-      size="sm"
-      footer={
-        <Button size="lg" onClick={() => save.mutate()} disabled={!name.trim()} loading={save.isPending}>
-          {isNew ? "Next: add their photo" : "Save"}
-        </Button>
-      }
-    >
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (name.trim()) save.mutate();
-        }}
-      >
-        <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoFocus />
-        <TextField label="Relation (optional)" placeholder="Daughter, Mum…" value={relation} onChange={(e) => setRelation(e.target.value)} maxLength={40} />
-        {!isNew && <p className="text-caption text-tx3">Changing the photo is done from the camera button.</p>}
-      </form>
-    </Modal>
   );
 }

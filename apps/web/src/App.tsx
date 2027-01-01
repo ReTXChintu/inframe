@@ -15,13 +15,16 @@ import { InvitePage } from "@/pages/Invite";
 import { MyPhotosPage } from "@/pages/MyPhotos";
 import { PeoplePage } from "@/pages/People";
 import { SettingsPage } from "@/pages/Settings";
+import { RecapPage } from "@/pages/Recap";
 import { NotFoundPage } from "@/pages/NotFound";
 import { AdminPage } from "@/pages/Admin";
 
 function Splash() {
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center gap-6">
-      <Logo />
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-6" style={{ color: "var(--pk)" }}>
+      <span style={{ color: "var(--ink)" }}>
+        <Logo size={52} text={30} />
+      </span>
       <Spinner />
     </div>
   );
@@ -75,6 +78,7 @@ export function App() {
         <Route path="/events/:id" element={<EventPage />} />
         <Route path="/events/:id/upload" element={<UploadPage />} />
         <Route path="/events/:id/settings" element={<EventSettingsPage />} />
+        <Route path="/events/:id/recap" element={<RecapPage />} />
         <Route path="/join" element={<JoinCodePage />} />
         <Route path="/join/:code" element={<JoinPage />} />
         <Route path="/invite/:token" element={<InvitePage />} />

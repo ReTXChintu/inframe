@@ -75,7 +75,11 @@ dart run flutter_launcher_icons
    - **Opening a photo**: it grows out of its tile and shrinks back into it, with a filmstrip under it and a burst for a favourite (`widgets/viewer.dart`).
    - **The contact sheet**: files going up are frames on a strip of film that develop as they arrive (`upload_progress.dart`).
    - **The recap**: six cards after the event (`recap.dart`).
-4. **The web app (to do).** The same looks, logo and screens in `apps/web`, on the additions above.
+4. **The web app (built, on the `redesign` branch).** Every page in `apps/web/src/pages/`, on the additions above, at desktop and phone widths.
+   - The looks are CSS values on `data-look` in `src/index.css`, kept per browser by `src/lib/look.ts`; the fonts come with the site.
+   - Photos lie in full rows with nothing cropped out of shape (`lib/rows.ts`, `components/Photos.tsx`). The viewer grows out of its tile and has a filmstrip, details and arrow keys (`Viewer.tsx`).
+   - An event reads as days or albums with what's new and who added it (`pages/Event.tsx`, `components/event/`), and its recap is at `/events/:id/recap`.
+   - Me holds the looks, the notification switches with a preview, storage accounts and the Android app (`pages/Settings.tsx`).
 
 ## Where the app differs from the prototype
 
@@ -85,6 +89,8 @@ dart run flutter_launcher_icons
 - **No pretend counting.** The selfie search says how many photos it is looking through, not a running number it can't know.
 - **Notifications carry no picture.** Showing one on the lock screen would pass a link to a private photo through Google's servers. Inside the app the alert does show the photos.
 - **The camera is the phone's own**, not one drawn inside the app.
+- **The website sends no notifications.** Its switches are for the phone app, and it says so. While the site is open, new photos of you still show up on the page.
+- **One box for a join code on the web.** It takes the code or the whole link, pasted or typed.
 
 ## Looking at the app without a phone
 

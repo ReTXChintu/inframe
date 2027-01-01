@@ -1,79 +1,46 @@
-import { ExternalLink as ExternalLinkIcon, FolderPlus, HardDrive, Map as MapIcon } from "lucide-react";
 import type { EventDetail, ExternalLink } from "@/lib/types";
-import { Callout, cx, LinkButton } from "./ui";
+import { Ic, LinkButton, Note, Tag } from "./ui";
 
-/**
- * "Planned in Trippin" (links to the trip) on a linked event; "Was linked to
- * Trippin" once it's been unlinked and is a normal event again.
- * Styled as the design system's badges: accent for a live link, outline once unlinked.
- */
-export function TrippinChip({
-  link,
-  className,
-  plain = false,
-}: {
-  link: ExternalLink | null;
-  className?: string;
-  /** Not a link itself (e.g. inside a card that already is one). */
-  plain?: boolean;
-}) {
+/** "Planned in Trippin" while it's linked, "Was linked to Trippin" once it's a normal event again. */
+export function TrippinTag({ link }: { link: ExternalLink | null }) {
   if (!link || link.source !== "trippin") return null;
-  const base = "inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-xs font-semibold whitespace-nowrap";
-  if (!link.linked) {
-    return (
-      <span className={cx(base, "text-tx2 shadow-[inset_0_0_0_1px_var(--ln2)]", className)}>
-        <MapIcon className="size-3.5" aria-hidden /> Was linked to Trippin
-      </span>
-    );
-  }
-  if (!link.url || plain) {
-    return (
-      <span className={cx(base, "bg-ac-soft text-ac", className)}>
-        <MapIcon className="size-3.5" aria-hidden /> Planned in Trippin
-      </span>
-    );
-  }
   return (
-    <a
-      href={link.url}
-      target="_blank"
-      rel="noreferrer"
-      title="Open the trip in Trippin"
-      className={cx(base, "bg-ac-soft text-ac transition-shadow hover:shadow-[inset_0_0_0_1px_var(--ac-line)]", className)}
-    >
-      <MapIcon className="size-3.5" aria-hidden /> Planned in Trippin <ExternalLinkIcon className="size-3" aria-hidden />
+    <Tag quiet icon="trip">
+      {link.linked ? "Planned in Trippin" : "Was linked to Trippin"}
+    </Tag>
+  );
+}
+
+/** Opens the trip. Nothing if it isn't linked any more. */
+export function TripPlanLink({ link, className = "btn2", label = "Trip plan" }: { link: ExternalLink | null; className?: string; label?: string }) {
+  if (!link?.linked || !link.url) return null;
+  return (
+    <a href={link.url} target="_blank" rel="noreferrer" className={className} title="Open the trip in Trippin (new tab)">
+      <Ic n="trip" s={20} />
+      {label}
     </a>
   );
 }
 
-/** What everyone sees while the event has no storage folder yet. Only the owner can fix it. */
-export const storagePendingMessage = (isOwner: boolean) =>
-  isOwner ? "Connect a folder to start adding photos" : "Photos will appear once the owner connects a folder.";
+/** What everyone sees while the event has nowhere to keep photos. Only the owner can fix it. */
+export const noStorageLine = (isOwner: boolean, owner: string) =>
+  isOwner ? "Pick where photos are kept, and everyone can start adding." : `Photos can be added once ${owner} picks where they're kept.`;
 
-export function StoragePendingBanner({ event }: { event: EventDetail }) {
+export function StoragePendingNote({ event }: { event: EventDetail }) {
   if (!event.storage.pending) return null;
-  if (!event.isOwner) {
-    return (
-      <Callout tone="neutral" icon={<HardDrive />} className="animate-rise">
-        {storagePendingMessage(false)}
-      </Callout>
-    );
-  }
   return (
-    <Callout
-      tone="warn"
-      icon={<FolderPlus />}
-      title={storagePendingMessage(true)}
-      className="animate-rise"
+    <Note
+      icon="folder"
+      tone={event.isOwner ? "sky" : undefined}
       action={
-        <LinkButton to={`/events/${event.id}/settings?connect=1#storage`} icon={<FolderPlus className="size-[18px]" />}>
-          Connect a folder
-        </LinkButton>
+        event.isOwner && (
+          <LinkButton to={`/events/${event.id}/settings?connect=1#storage`} kind="sky" size="sm">
+            Pick a place
+          </LinkButton>
+        )
       }
     >
-      <span className="text-tx2">
-        Pick a Google Drive or MEGA folder for the originals. Everyone in the event can add photos as soon as it's set.
-      </span>
-    </Callout>
+      {noStorageLine(event.isOwner, event.owner.name)}
+    </Note>
   );
 }

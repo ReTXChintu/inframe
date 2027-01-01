@@ -1,67 +1,152 @@
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate, useNavigationType } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Images, LayoutGrid, LogOut, Settings, ShieldCheck, Users } from "lucide-react";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { plural, shortDates, When } from "@/lib/format";
+import { useEvents } from "@/lib/queries";
 import { connectSocket, disconnectSocket, useSocketEvent } from "@/lib/socket";
-import { plural } from "@/lib/format";
+import type { EventSummary, Photo, PhotoPage } from "@/lib/types";
+import { isSafe, isSending, useAllUploads } from "@/lib/uploads";
+import { AndroidAppBanner } from "@/components/AndroidApp";
 import { useFeedback } from "@/components/feedback";
-import { AndroidAppLink } from "@/components/AndroidApp";
-import { Avatar, cx, IconButton, Logo } from "@/components/ui";
+import type { IconName } from "@/components/icons";
+import { Avatar, Button, Chip, cx, Drawer, Ic, IconButton, KIND_ICON, Logo, MiniPrints, Waiting } from "@/components/ui";
 
-type NavItem = { to: string; label: string; icon: ComponentType<{ className?: string }>; end: boolean };
+interface NavItem {
+  to: string;
+  label: string;
+  icon: IconName;
+}
+const EVENTS: NavItem = { to: "/", label: "Events", icon: "prints" };
+const YOU: NavItem = { to: "/photos", label: "You", icon: "me" };
+const PEOPLE: NavItem = { to: "/people", label: "People", icon: "users" };
+const ADMIN: NavItem = { to: "/admin", label: "Admin", icon: "lock" };
 
-const NAV: NavItem[] = [
-  { to: "/", label: "Events", icon: LayoutGrid, end: true },
-  { to: "/photos", label: "My photos", icon: Images, end: false },
-  { to: "/people", label: "People", icon: Users, end: false },
-];
-
-/**
- * The shared shell (design system §6): a 248 px sidebar on desktop, a top bar
- * with inline nav on tablets, and a bottom tab bar on phones. Content is always
- * full width; photo grids bleed to the edges of the content area.
- */
+/** The bar along the top (and along the bottom on phones), and everything that can turn up over any page. */
 export function AppShell() {
-  const { me, signOut } = useAuth();
-  const qc = useQueryClient();
-  const { toast } = useFeedback();
+  const { me } = useAuth();
   const navigate = useNavigate();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { pathname } = useLocation();
+  const how = useNavigationType();
+  const [adding, setAdding] = useState(false);
+  const user = me?.user;
+  const invites = me?.pendingInvites ?? 0;
 
   useEffect(() => {
     connectSocket();
     return () => disconnectSocket();
   }, []);
 
+  // A new page starts at its top; Back leaves the browser's own place alone.
   useEffect(() => {
-    if (!menuOpen) return;
-    const close = (e: MouseEvent) => !menuRef.current?.contains(e.target as Node) && setMenuOpen(false);
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [menuOpen]);
+    if (how !== "POP" && !window.location.hash) window.scrollTo(0, 0);
+  }, [pathname, how]);
 
-  // New photos of you arrive in bursts (a whole upload batch): collect them
-  // for a moment, then show one toast per event.
-  const pendingMatches = useRef(new Map<string, number>());
-  const flushTimer = useRef<number | undefined>(undefined);
-  useSocketEvent<{ eventId: string; photoId: string }>("photo:matched", ({ eventId }) => {
-    pendingMatches.current.set(eventId, (pendingMatches.current.get(eventId) ?? 0) + 1);
-    qc.invalidateQueries({ queryKey: ["photos"] });
-    qc.invalidateQueries({ queryKey: ["events"] });
-    qc.invalidateQueries({ queryKey: ["event", eventId] });
-    window.clearTimeout(flushTimer.current);
-    flushTimer.current = window.setTimeout(() => {
-      for (const [id, n] of pendingMatches.current) {
-        const onThatEvent = window.location.pathname === `/events/${id}`;
-        if (!onThatEvent) {
-          toast(`You're in ${plural(n, "new photo")}`, "info", { label: "View", run: () => navigate(`/events/${id}?view=me`) });
-        }
-      }
-      pendingMatches.current.clear();
-    }, 2500);
-  });
+  useShellNews();
+  const photoAlert = usePhotoAlert();
+
+  const onEvent = useMatch("/events/:id")?.params.id;
+  const addPhotos = () => (onEvent && onEvent !== "new" ? navigate(`/events/${onEvent}/upload`) : setAdding(true));
+
+  const isOn = (to: string) => (to === "/" ? pathname === "/" || pathname.startsWith("/events") || pathname.startsWith("/join") || pathname.startsWith("/invite") : pathname.startsWith(to));
+  const nav = [EVENTS, YOU, PEOPLE, ...(user?.isAdmin ? [ADMIN] : [])];
+
+  const tab = (n: NavItem) => (
+    <NavLink key={n.to} to={n.to} className={cx("tab", isOn(n.to) && "on")} aria-current={isOn(n.to) ? "page" : undefined}>
+      <span className="relative">
+        <Ic n={n.icon} s={24} />
+        {n.to === "/" && invites > 0 && (
+          <span className="badge" aria-label={plural(invites, "invitation")}>
+            {invites}
+          </span>
+        )}
+      </span>
+      {n.label}
+    </NavLink>
+  );
+
+  return (
+    <div style={{ minHeight: "100dvh" }}>
+      <a href="#main" className="btn sm sr-only focus:not-sr-only" style={{ position: "fixed", left: 12, top: 12, zIndex: 90 }}>
+        Skip to the page
+      </a>
+      <AndroidAppBanner />
+      <header className="top">
+        <Link to="/" aria-label="InFrame, go to Events" className="row" style={{ minHeight: 44, marginRight: 10 }}>
+          <Logo />
+        </Link>
+        <nav className="row wid" style={{ gap: 4 }} aria-label="Main">
+          {nav.map((n) => (
+            <NavLink key={n.to} to={n.to} className={cx("tnb relative", isOn(n.to) && "on")} aria-current={isOn(n.to) ? "page" : undefined}>
+              <Ic n={n.icon} s={18} />
+              {n.label}
+            </NavLink>
+          ))}
+        </nav>
+        <span className="grow" />
+        {invites > 0 && (
+          <Link to="/#invites" className="chip relative wid" aria-label={`${plural(invites, "invitation")} waiting`} title={`${plural(invites, "invitation")} waiting`}>
+            <Ic n="mail" s={18} />
+            <span className="num">{invites}</span>
+          </Link>
+        )}
+        <Link to="/join" className="chip wid" aria-label="Join with a code" title="Join with a code">
+          <Ic n="qr" s={18} />
+          <span className="hid">Join with a code</span>
+        </Link>
+        <Link to="/events/new" className="chip wid" aria-label="New event" title="New event">
+          <Ic n="plus" s={18} />
+          <span className="hid">New event</span>
+        </Link>
+        <Button size="sm" icon="prints" className="wid" onClick={addPhotos}>
+          Add photos
+        </Button>
+        <Link to="/join" className="ib soft nar" aria-label="Join with a code">
+          <Ic n="qr" s={20} />
+        </Link>
+        <Link to="/events/new" className="ib soft nar" aria-label="New event">
+          <Ic n="plus" s={20} />
+        </Link>
+        <Link
+          to="/settings"
+          aria-label="Me: your account and settings"
+          title={user ? `${user.name}, ${user.email}` : undefined}
+          style={{ borderRadius: "50%", padding: 2, border: `2.5px solid ${isOn("/settings") ? "var(--p)" : "transparent"}` }}
+        >
+          <Avatar name={user?.name ?? "?"} src={me?.self?.selfieUrl} size={40} />
+        </Link>
+      </header>
+
+      <main id="main" className="pg" tabIndex={-1} style={{ outline: "none" }}>
+        <Outlet />
+      </main>
+
+      <nav className="mnav" aria-label="Main">
+        {tab(EVENTS)}
+        {tab(YOU)}
+        <button type="button" className="tab" onClick={addPhotos} aria-label="Add photos">
+          <span className="flex items-center justify-center" style={{ width: 58, height: 58, marginTop: -30, borderRadius: "50%", background: "var(--p)", color: "var(--pt)", border: "5px solid var(--card)" }}>
+            <Ic n="plus" s={26} w={2.6} />
+          </span>
+          Add
+        </button>
+        {tab(PEOPLE)}
+        {tab({ to: "/settings", label: "Me", icon: "user" })}
+      </nav>
+
+      <UploadPill />
+      {photoAlert}
+      <WhichEvent open={adding} onClose={() => setAdding(false)} />
+    </div>
+  );
+}
+
+/** News from the server that isn't about one page. */
+function useShellNews() {
+  const qc = useQueryClient();
+  const { toast } = useFeedback();
+  const navigate = useNavigate();
   useSocketEvent("invites:changed", () => {
     qc.invalidateQueries({ queryKey: ["me"] });
     qc.invalidateQueries({ queryKey: ["invites"] });
@@ -70,202 +155,154 @@ export function AppShell() {
     qc.invalidateQueries({ queryKey: ["events"] });
     qc.removeQueries({ queryKey: ["event", eventId] });
     if (window.location.pathname.startsWith(`/events/${eventId}`)) {
-      toast("You're no longer a member of that event.", "info");
+      toast("You're no longer in that event.", "info");
       navigate("/");
     }
   });
+}
 
-  const user = me?.user;
-  const invites = me?.pendingInvites ?? 0;
-  const adminItem: NavItem[] = user?.isAdmin ? [{ to: "/admin", label: "Admin", icon: ShieldCheck, end: false }] : [];
-  const invitesLabel = invites ? `${plural(invites, "pending invite")}` : "Invites";
-  const doSignOut = () => signOut().then(() => navigate("/login"));
+interface Alert {
+  eventId: string;
+  count: number;
+  photos: Photo[];
+}
 
+/**
+ * "You're in 4 new photos", with the photos. They arrive in bursts (a whole batch of someone's), so
+ * they're collected for a moment first. Nothing while you're already looking at that event.
+ */
+function usePhotoAlert() {
+  const qc = useQueryClient();
+  const [alert, setAlert] = useState<Alert | null>(null);
+  const waiting = useRef(new Map<string, number>());
+  const timer = useRef<number | undefined>(undefined);
+  const { pathname } = useLocation();
+
+  useSocketEvent<{ eventId: string; photoId: string }>("photo:matched", ({ eventId }) => {
+    waiting.current.set(eventId, (waiting.current.get(eventId) ?? 0) + 1);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(async () => {
+      const batch = [...waiting.current];
+      waiting.current.clear();
+      qc.invalidateQueries({ queryKey: ["photos"] });
+      qc.invalidateQueries({ queryKey: ["events"] });
+      for (const [id] of batch) qc.invalidateQueries({ queryKey: ["event", id] });
+      const [id, count] = batch.filter(([e]) => window.location.pathname !== `/events/${e}`).sort((a, b) => b[1] - a[1])[0] ?? [];
+      if (!id || !count) return;
+      const page = await api<PhotoPage>(`/api/events/${id}/photos?view=me&limit=3&order=newest`).catch(() => null);
+      setAlert({ eventId: id, count, photos: page?.items ?? [] });
+    }, 2500);
+  });
+
+  useEffect(() => {
+    if (!alert) return;
+    const t = window.setTimeout(() => setAlert(null), 20_000);
+    return () => window.clearTimeout(t);
+  }, [alert]);
+  useEffect(() => setAlert((a) => (a && pathname === `/events/${a.eventId}` ? null : a)), [pathname]);
+
+  if (!alert) return null;
+  const name = (qc.getQueryData(["events"]) as EventSummary[] | undefined)?.find((e) => e.id === alert.eventId)?.name;
   return (
-    <div className="min-h-dvh lg:flex">
-      {/* Desktop: sidebar */}
-      <aside className="sticky top-0 hidden h-dvh w-[248px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-ln bg-sf px-3 py-5 lg:flex">
-        <Link to="/" aria-label="InFrame home" className="mb-3 self-start rounded-md px-2">
-          <Logo />
-        </Link>
-        <nav aria-label="Main" className="flex flex-col gap-1">
-          {NAV.map((n) => (
-            <SideLink key={n.to} item={n} />
-          ))}
-          <Link
-            to="/#invites"
-            aria-label={invitesLabel}
-            className="flex h-10 items-center gap-3 rounded-md px-3 text-[14px] font-medium text-tx2 transition-colors hover:bg-sf2 hover:text-tx"
-          >
-            <Bell className="size-5" aria-hidden />
-            <span className="flex-1">Invites</span>
-            {invites > 0 && <CountBadge n={invites} />}
-          </Link>
-        </nav>
-        <div className="flex-1" />
-        <nav aria-label="Account" className="flex flex-col gap-1">
-          {[...adminItem, { to: "/settings", label: "Settings", icon: Settings, end: false }].map((n) => (
-            <SideLink key={n.to} item={n} />
-          ))}
-        </nav>
-        <AndroidAppLink label="Get the Android app" look="menu" />
-        <div className="mt-3 flex items-center gap-2.5 border-t border-ln px-1 pt-3">
-          <Avatar name={user?.name ?? "?"} src={me?.self?.selfieUrl} size={36} />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[14px] font-medium text-tx">{user?.name}</p>
-            <p className="truncate text-caption text-tx3">{user?.email}</p>
-          </div>
-          <IconButton label="Sign out" onClick={doSignOut}>
-            <LogOut className="size-5" />
-          </IconButton>
-        </div>
-      </aside>
-
-      <div className="min-w-0 flex-1 pb-20 sm:pb-0">
-        {/* Phone and tablet: top app bar */}
-        <header className="sticky top-0 z-30 border-b border-ln bg-bg lg:hidden">
-          <div className="flex h-16 items-center gap-4 px-4 sm:px-6">
-            <Link to="/" aria-label="InFrame home" className="rounded-md">
-              <Logo />
-            </Link>
-            <nav className="hidden items-center gap-1 sm:flex" aria-label="Main">
-              {[...NAV, ...adminItem].map((n) => (
-                <NavLink
-                  key={n.to}
-                  to={n.to}
-                  end={n.end}
-                  className={({ isActive }) =>
-                    cx(
-                      "inline-flex h-10 items-center rounded-md px-3 text-[14px] transition-colors",
-                      isActive ? "bg-ac-soft font-semibold text-ac" : "font-medium text-tx2 hover:bg-sf2 hover:text-tx",
-                    )
-                  }
-                >
-                  {n.label}
-                </NavLink>
-              ))}
-            </nav>
-            <div className="ml-auto flex items-center gap-1">
-              <Link
-                to="/#invites"
-                aria-label={invitesLabel}
-                className="relative inline-flex size-10 items-center justify-center rounded-full text-tx2 hover:bg-sf2 hover:text-tx"
-              >
-                <Bell className="size-5" />
-                {invites > 0 && <CountBadge n={invites} className="absolute -top-0.5 -right-0.5" />}
-              </Link>
-              <div className="relative" ref={menuRef}>
-                <button
-                  aria-haspopup="menu"
-                  aria-expanded={menuOpen}
-                  aria-label="Account menu"
-                  onClick={() => setMenuOpen((o) => !o)}
-                  className="rounded-full p-0.5 hover:bg-sf2"
-                >
-                  <Avatar name={user?.name ?? "?"} src={me?.self?.selfieUrl} size={36} />
-                </button>
-                {menuOpen && (
-                  <div role="menu" className="absolute right-0 mt-2 w-64 rounded-xl border border-ln bg-sf p-1.5 shadow-2 animate-pop">
-                    <div className="px-3 py-2.5">
-                      <p className="truncate text-[14px] font-medium">{user?.name}</p>
-                      <p className="truncate text-caption text-tx3">{user?.email}</p>
-                    </div>
-                    <div className="my-1 h-px bg-ln" />
-                    <MenuLink to="/settings" icon={<Settings className="size-[18px]" />} onPick={() => setMenuOpen(false)}>
-                      Settings &amp; storage
-                    </MenuLink>
-                    {user?.isAdmin && (
-                      <MenuLink to="/admin" icon={<ShieldCheck className="size-[18px]" />} onPick={() => setMenuOpen(false)}>
-                        Admin settings
-                      </MenuLink>
-                    )}
-                    <AndroidAppLink label="Get the Android app" look="menu" />
-                    <button
-                      role="menuitem"
-                      onClick={doSignOut}
-                      className="flex h-11 w-full items-center gap-3 rounded-md px-3 text-left text-[14px] text-crit hover:bg-crit-soft"
-                    >
-                      <LogOut className="size-[18px]" /> Sign out
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </header>
-
-        <main className="px-4 pt-5 pb-12 sm:px-6 sm:pt-6 lg:px-8">
-          <Outlet />
-        </main>
-      </div>
-
-      {/* Phone: bottom tab bar (§6.3) */}
-      <nav
-        aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-ln bg-sf pb-safe sm:hidden"
-      >
-        {[...NAV, { to: "/settings", label: "Settings", icon: Settings, end: false }].map((n) => (
-          <NavLink
-            key={n.to}
-            to={n.to}
-            end={n.end}
-            className={({ isActive }) =>
-              cx("flex h-16 flex-col items-center justify-center gap-1 text-xs font-semibold", isActive ? "text-ac" : "text-tx2")
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <span className={cx("flex h-8 w-14 items-center justify-center rounded-2xl transition-colors duration-200", isActive && "bg-ac-soft")}>
-                  <n.icon className="size-6" />
-                </span>
-                {n.label}
-              </>
-            )}
-          </NavLink>
-        ))}
-      </nav>
+    <div className="alw" role="status">
+      <Link to={`/events/${alert.eventId}?view=me`} className="row grow">
+        <MiniPrints photos={alert.photos} w={98} h={72} />
+        <span className="col grow" style={{ gap: 1 }}>
+          <b style={{ fontSize: 16, lineHeight: 1.25 }}>You're in {plural(alert.count, "new photo")}</b>
+          <span style={{ fontSize: 13.5 }}>{name ? `From ${name}. Tap to see them.` : "Tap to see them."}</span>
+        </span>
+      </Link>
+      <IconButton label="Dismiss" icon="x" s={18} onClick={() => setAlert(null)} />
     </div>
   );
 }
 
-function SideLink({ item: n }: { item: NavItem }) {
-  return (
-    <NavLink
-      to={n.to}
-      end={n.end}
-      className={({ isActive }) =>
-        cx(
-          "flex h-10 items-center gap-3 rounded-md px-3 text-[14px] transition-colors",
-          isActive ? "bg-ac-soft font-semibold text-ac" : "font-medium text-tx2 hover:bg-sf2 hover:text-tx",
-        )
-      }
-    >
-      <n.icon className="size-5" />
-      {n.label}
-    </NavLink>
-  );
-}
+/** Follows you around while files are still leaving this computer; gone once they're all with the server. */
+function UploadPill() {
+  const all = useAllUploads();
+  const { pathname } = useLocation();
+  const { toast } = useFeedback();
+  const sending = all.filter(isSending);
+  const eventId = (sending.find((x) => x.stage === "uploading") ?? sending[0])?.eventId;
+  const last = useRef<string | undefined>(undefined);
 
-/** §7.4 count badge: 20 h, min-width 22, --crit-fill with white 11/600. */
-function CountBadge({ n, className }: { n: number; className?: string }) {
-  return (
-    <span
-      aria-hidden
-      className={cx(
-        "num inline-flex h-5 min-w-[22px] items-center justify-center rounded-[10px] bg-crit-fill px-1.5 text-[11px] font-semibold text-white",
-        className,
-      )}
-    >
-      {n}
-    </span>
-  );
-}
+  // It finished while you were elsewhere: say so once.
+  useEffect(() => {
+    if (!eventId && last.current && pathname !== `/events/${last.current}/upload`) {
+      const mine = all.filter((x) => x.eventId === last.current);
+      const ok = mine.filter(isSafe).length;
+      const bad = mine.length - ok;
+      if (ok || bad) toast(bad ? `${plural(ok, "file")} added. ${bad} didn't go.` : `${plural(ok, "file")} added.`, bad ? "error" : "ok");
+    }
+    last.current = eventId;
+  }, [eventId, all, pathname, toast]);
 
-function MenuLink({ to, icon, children, onPick }: { to: string; icon: ReactNode; children: ReactNode; onPick: () => void }) {
+  if (!eventId || pathname === `/events/${eventId}/upload`) return null;
+  const batch = all.filter((x) => x.eventId === eventId && x.stage !== "failed");
+  const done = batch.filter(isSafe).length;
+  const part = batch.reduce((s, x) => s + (isSafe(x) ? 1 : x.progress), 0) / batch.length;
+  const now = batch.find((x) => x.stage === "uploading");
   return (
-    <Link role="menuitem" to={to} onClick={onPick} className="flex h-11 items-center gap-3 rounded-md px-3 text-[14px] text-tx hover:bg-sf2">
-      {icon}
-      {children}
+    <Link
+      to={`/events/${eventId}/upload`}
+      className="in1 upp row"
+      style={{ background: "var(--ink)", color: "var(--bg)", borderRadius: 20, padding: "9px 16px 9px 9px", gap: 12, boxShadow: "0 12px 34px rgba(20,5,10,.32)" }}
+    >
+      <span className="pic flex items-center justify-center" style={{ width: 50, height: 50, borderRadius: 13, flex: "none", color: "var(--ink)" }}>
+        {now?.previewUrl ? <img src={now.previewUrl} alt="" /> : <Ic n={now?.isVideo ? "video" : "prints"} />}
+      </span>
+      <span className="col grow" style={{ gap: 7 }}>
+        <b className="num">
+          Adding, {done} of {batch.length}
+        </b>
+        <span className="bar" style={{ background: "color-mix(in srgb, var(--bg) 28%, transparent)" }}>
+          <i style={{ width: `${part * 100}%`, background: "var(--a)", transition: "width .2s", animation: "none" }} />
+        </span>
+      </span>
+      <b style={{ fontSize: 13.5 }}>Open</b>
     </Link>
+  );
+}
+
+/** "Add photos" from anywhere: which event are they for? The one that's on now comes first. */
+function WhichEvent({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { data: events, isLoading } = useEvents();
+  const navigate = useNavigate();
+  const go = (to: string) => {
+    onClose();
+    navigate(to);
+  };
+  const rank = { live: 0, over: 1, undated: 1, ahead: 2 };
+  const list = [...(events ?? [])].sort((a, b) => rank[new When(a).phase] - rank[new When(b).phase]);
+  return (
+    <Drawer open={open} onClose={onClose} title="Which event are they from?">
+      {isLoading && <Waiting heights={[72, 72, 72]} />}
+      <div>
+        {list.map((e) => {
+          const live = new When(e).phase === "live";
+          return (
+            <button key={e.id} type="button" className="line" style={{ minHeight: 84 }} onClick={() => go(`/events/${e.id}/upload`)}>
+              {e.photos.length ? (
+                <MiniPrints photos={e.photos} w={84} h={64} />
+              ) : (
+                <span className="ib" style={{ width: 52, height: 52, margin: "0 16px", background: "var(--a)", color: "var(--at)" }}>
+                  <Ic n={KIND_ICON[e.kind]} />
+                </span>
+              )}
+              <span className="col grow" style={{ gap: 1 }}>
+                <b className="h el" style={{ fontSize: 19 }}>
+                  {e.name}
+                </b>
+                <span className="sub">{live ? "Happening now" : (shortDates(e.startsOn, e.endsOn) ?? plural(e.photoCount, "file"))}</span>
+              </span>
+              <Ic n="next" s={18} />
+            </button>
+          );
+        })}
+      </div>
+      <Chip dashed icon="plus" onClick={() => go("/events/new")} style={{ alignSelf: "flex-start" }}>
+        Start a new event
+      </Chip>
+    </Drawer>
   );
 }

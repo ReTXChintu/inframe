@@ -1,8 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">
-  <style>
-    .sq { fill: #6A3FC4; } .gl { stroke: #FFFFFF; }
-    @media (prefers-color-scheme: dark) { .sq { fill: #BBA4FF; } .gl { stroke: #1C0F3D; } }
-  </style>
-  <rect class="sq" width="28" height="28" rx="8"/>
-  <path class="gl" d="M7 11.5V7h4.5M16.5 7H21v4.5M21 16.5V21h-4.5M11.5 21H7v-4.5" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <rect width="48" height="48" rx="14" fill="#FF5C86"/>
+  <g transform="rotate(-8 24 24)">
+    <rect x="12" y="9" width="24" height="30" rx="4" fill="#FFFFFF"/>
+    <rect x="15" y="12" width="18" height="18" rx="2.5" fill="#A9E4FF"/>
+    <circle cx="24" cy="21" r="6.6" fill="#062A3C"/>
+    <path d="M20.9 22.2q3.1 3.1 6.2 0" fill="none" stroke="#A9E4FF" stroke-width="1.9" stroke-linecap="round"/>
+    <circle cx="21.9" cy="19.2" r="1.1" fill="#A9E4FF"/>
+    <circle cx="26.1" cy="19.2" r="1.1" fill="#A9E4FF"/>
+  </g>
 </svg>

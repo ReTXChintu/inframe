@@ -115,7 +115,7 @@ export function uploadWithProgress<T>(
         }
         resolve({ status: xhr.status, body });
       };
-      xhr.onerror = () => reject(new ApiError(0, "network", "Network error — check your connection."));
+      xhr.onerror = () => reject(new ApiError(0, "network", "No internet. Check your connection and try again."));
       xhr.onabort = () => reject(new ApiError(0, "aborted", "Cancelled."));
       signal?.addEventListener("abort", () => xhr.abort(), { once: true });
       xhr.send(form);
@@ -125,7 +125,7 @@ export function uploadWithProgress<T>(
     let res = await attempt();
     if (res.status === 401 && (await refreshToken())) res = await attempt();
     if (res.status < 200 || res.status >= 300) {
-      throw new ApiError(res.status, res.body?.code ?? "error", res.body?.message ?? "Upload failed.", res.body?.details?.fields);
+      throw new ApiError(res.status, res.body?.code ?? "error", res.body?.message ?? "It didn't go.", res.body?.details?.fields);
     }
     return res.body as T;
   })();

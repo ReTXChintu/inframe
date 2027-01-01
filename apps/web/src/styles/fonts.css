@@ -1,0 +1,8 @@
+/* The app's own fonts (SIL Open Font License, texts beside the files), Latin letters only. Nothing is fetched from elsewhere. */
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 400; font-display: swap; src: url("../assets/fonts/jakarta-400.woff") format("woff"); }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 500; font-display: swap; src: url("../assets/fonts/jakarta-500.woff") format("woff"); }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 600; font-display: swap; src: url("../assets/fonts/jakarta-600.woff") format("woff"); }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 700; font-display: swap; src: url("../assets/fonts/jakarta-700.woff") format("woff"); }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 800; font-display: swap; src: url("../assets/fonts/jakarta-800.woff") format("woff"); }
+@font-face { font-family: "Baloo 2"; font-weight: 800; font-display: swap; src: url("../assets/fonts/baloo-800.woff") format("woff"); }
+@font-face { font-family: "Sora"; font-weight: 800; font-display: swap; src: url("../assets/fonts/sora-800.woff") format("woff"); }

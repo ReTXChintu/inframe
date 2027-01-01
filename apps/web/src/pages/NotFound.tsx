@@ -1,13 +1,10 @@
-import { Compass } from "lucide-react";
-import { EmptyState, LinkButton } from "@/components/ui";
+import { Empty, LinkButton, useTitle } from "@/components/ui";
 
 export function NotFoundPage() {
+  useTitle("Not here");
   return (
-    <EmptyState
-      icon={<Compass className="size-8" />}
-      title="Out of frame"
-      body="That page doesn't exist."
-      action={<LinkButton to="/">Back to your events</LinkButton>}
-    />
+    <Empty icon="prints" title="There's nothing at this address" action={<LinkButton to="/">Go to your events</LinkButton>}>
+      The link may be old, or a letter went missing.
+    </Empty>
   );
 }
