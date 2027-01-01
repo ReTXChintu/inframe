@@ -11,6 +11,7 @@ import { matchPerson } from "../services/matching.js";
 import { modelSettings } from "../services/settings.js";
 import { serializeUser } from "./auth.js";
 import { parseId, PERSON_COLUMNS, personName, serializePerson, type PersonRow } from "./shared.js";
+import { saveNoticePrefs } from "../services/notice-prefs.js";
 import { registerDevice, unregisterDevice } from "../services/push.js";
 
 const MAX_FAMILY = 12;
@@ -75,10 +76,16 @@ export async function meRoutes(app: FastifyInstance) {
 
   // ─── People: me + family members ────────────────────────────────────────
   // This phone's push token (after sign-in), and dropping it (at sign-out).
-  const device = z.object({ token: z.string().trim().min(10).max(4096), platform: z.enum(["android", "ios"]).default("android") });
+  const device = z.object({
+    token: z.string().trim().min(10).max(4096),
+    platform: z.enum(["android", "ios"]).default("android"),
+    /** The phone's clock, minutes ahead of UTC: for quiet hours, and notifications with a time of day. */
+    utcOffsetMinutes: z.number().int().min(-720).max(840).optional(),
+  });
   app.post("/api/me/devices", async (req) => {
     const body = parse(device, req.body);
     await registerDevice(req.user.id, body.token, body.platform);
+    if (body.utcOffsetMinutes !== undefined) await saveNoticePrefs(req.user.id, { utcOffsetMinutes: body.utcOffsetMinutes });
     return { registered: true };
   });
   app.delete("/api/me/devices", async (req) => {

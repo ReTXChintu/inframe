@@ -8,18 +8,19 @@ import { enqueueFaces, enqueueIngest } from "../jobs/queue.js";
 import { trashDerivatives } from "../jobs/workers.js";
 import { toEvent } from "../realtime/io.js";
 import { eventAccess, ownPhotoPredicate } from "../services/access.js";
+import { DAY_SQL, galleryFilter, galleryQuery } from "../services/gallery.js";
 import { listPhotos, PHOTO_COLUMNS, PHOTO_JOINS, serializePhoto, type PhotoRow } from "../services/photos.js";
 import { eventStorage, StorageError } from "../storage/index.js";
 import { parseId } from "./shared.js";
 import { createZipTicket } from "./media.js";
 
-const listQuery = z.object({
-  view: z.enum(["all", "me", "person", "favorites", "uploads", "folder"]).default("all"),
-  personId: z.string().uuid().optional(),
-  folderId: z.string().uuid().optional(),
+const listQuery = galleryQuery.extend({
   cursor: z.string().max(300).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(60),
-  order: z.enum(["newest", "oldest"]).default("newest"),
+  /** One chapter of the event: a day ("2027-01-26"), or "later" for files that don't say when they were taken. */
+  day: z.union([z.literal("later"), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a YYYY-MM-DD date.")]).optional(),
+  /** Photos that aren't in any album. */
+  unfiled: z.enum(["1", "true"]).optional(),
 });
 
 const idsBody = z.object({ photoIds: z.array(z.string().uuid()).min(1).max(1000) });
@@ -55,45 +56,13 @@ export async function photoRoutes(app: FastifyInstance) {
     const eventId = parseId(req.params);
     const access = await eventAccess(eventId, req.user.id);
     const q = parse(listQuery, req.query);
-    const where = ["p.event_id = $2"];
-    const params: unknown[] = [eventId];
-    const add = (sql: (n: string) => string, value: unknown) => {
-      params.push(value);
-      where.push(sql(`$${params.length + 1}`));
-    };
-    let ownOnly = !access.canViewAll;
-
-    switch (q.view) {
-      case "all":
-      case "folder":
-        if (!access.canViewAll) throw forbidden("The hosts have hidden the full gallery for this event.");
-        if (q.view === "folder") {
-          if (!q.folderId) throw badRequest("Pick an album.");
-          add((n) => `p.folder_id = ${n}`, q.folderId);
-        }
-        break;
-      case "me":
-      case "person": {
-        if (!access.canFaceSearch) throw forbidden("Face search is turned off for this event.");
-        const person = q.view === "me"
-          ? await one<{ id: string }>("SELECT id FROM people WHERE owner_id = $1 AND kind = 'self'", [req.user.id])
-          : q.personId
-            ? await one<{ id: string }>("SELECT id FROM people WHERE id = $1 AND owner_id = $2", [q.personId, req.user.id])
-            : undefined;
-        if (!person) throw notFound("Person");
-        add((n) => `EXISTS (SELECT 1 FROM photo_matches pm WHERE pm.photo_id = p.id AND pm.person_id = ${n})`, person.id);
-        ownOnly = false; // a match is already "theirs"
-        break;
-      }
-      case "favorites":
-        where.push("fv.user_id IS NOT NULL");
-        ownOnly = false;
-        break;
-      case "uploads":
-        where.push("p.uploader_id = $1");
-        ownOnly = false;
-        break;
+    const { where, params, ownOnly } = await galleryFilter(access, req.user.id, q);
+    if (q.day === "later") where.push("p.taken_at IS NULL");
+    else if (q.day) {
+      params.push(q.day);
+      where.push(`${DAY_SQL} = $${params.length + 1}`);
     }
+    if (q.unfiled) where.push("p.folder_id IS NULL");
 
     return listPhotos({
       viewerId: req.user.id,
@@ -111,9 +80,8 @@ export async function photoRoutes(app: FastifyInstance) {
     const [visible] = await visiblePhotos(req.user.id, [id]);
     if (!visible) throw notFound("Photo");
     const row = await one<PhotoRow & { folder_name: string | null }>(
-      `SELECT ${PHOTO_COLUMNS}, u.name AS uploader_name, f.name AS folder_name
+      `SELECT ${PHOTO_COLUMNS}, f.name AS folder_name
          FROM photos p ${PHOTO_JOINS}
-         LEFT JOIN users u ON u.id = p.uploader_id
          LEFT JOIN folders f ON f.id = p.folder_id
         WHERE p.id = $2`,
       [req.user.id, id],
@@ -214,7 +182,14 @@ export async function photoRoutes(app: FastifyInstance) {
     const body = parse(idsBody, req.body);
     const rows = await query(
       `SELECT p.id, p.status, p.media_type AS "mediaType", p.face_status AS "faceStatus", p.face_count AS "faceCount", p.error,
-              (SELECT count(*)::int FROM photo_matches pm WHERE pm.photo_id = p.id) AS "matchCount"
+              (SELECT count(*)::int FROM photo_matches pm WHERE pm.photo_id = p.id) AS "matchCount",
+              -- The caller's own people found in it ("You're in it"), never anyone else's, and not where
+              -- the hosts turned face search off for guests.
+              COALESCE((SELECT json_agg(json_build_object('id', pp.id, 'name', pp.name, 'kind', pp.kind) ORDER BY pp.kind DESC, pp.name)
+                          FROM photo_matches pm JOIN people pp ON pp.id = pm.person_id
+                         WHERE pm.photo_id = p.id AND pp.owner_id = $2
+                           AND EXISTS (SELECT 1 FROM event_members m JOIN events e ON e.id = m.event_id
+                                        WHERE m.event_id = p.event_id AND m.user_id = $2 AND (m.role <> 'member' OR e.face_search))), '[]'::json) AS people
          FROM photos p WHERE p.id = ANY($1::uuid[]) AND p.uploader_id = $2`,
       [body.photoIds, req.user.id],
     );

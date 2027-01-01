@@ -15,6 +15,7 @@ import { eventRoutes } from "./routes/events.js";
 import { mediaRoutes } from "./routes/media.js";
 import { meRoutes } from "./routes/me.js";
 import { memberRoutes } from "./routes/members.js";
+import { momentRoutes } from "./routes/moments.js";
 import { photoRoutes } from "./routes/photos.js";
 import { storageRoutes } from "./routes/storage.js";
 import { trippinRoutes } from "./routes/trippin.js";
@@ -82,6 +83,7 @@ export async function buildApp(opts: { logger?: FastifyServerOptions["logger"] }
   await app.register(eventRoutes);
   await app.register(memberRoutes);
   await app.register(photoRoutes);
+  await app.register(momentRoutes);
   await app.register(uploadRoutes);
   await app.register(mediaRoutes);
   await app.register(adminRoutes);

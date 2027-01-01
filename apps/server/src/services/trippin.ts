@@ -417,7 +417,7 @@ export async function handleTrippinEvent(delivery: TrippinDelivery, log?: Fastif
     for (const userId of added) {
       await matchMemberInEvent(userId, eventId);
       toUser(userId, "event:updated", { eventId });
-      notify(userId, { title: `You're in ${name ?? "a trip"}`, body: "Added from Trippin. Everyone's trip photos land here.", data: eventData("ADDED", eventId) });
+      notify(userId, "trip", { event: name ?? "a trip" }, eventData("ADDED", eventId));
     }
   }
   return applied.response;

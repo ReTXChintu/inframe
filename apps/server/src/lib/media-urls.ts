@@ -1,6 +1,7 @@
 import { hmac, safeEqual } from "./crypto.js";
 
-export type PhotoVariant = "thumb" | "preview" | "original";
+/** `tile`: the whole picture at up to 900 px, for galleries that show photos in their own shape. */
+export type PhotoVariant = "thumb" | "tile" | "preview" | "original";
 
 // URLs expire on fixed 6-hour boundaries (valid for 6–12h), so the same
 // photo gets the same URL for a while and the browser cache keeps working.

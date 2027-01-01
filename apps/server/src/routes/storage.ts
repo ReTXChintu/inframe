@@ -37,6 +37,26 @@ export function storageFailure(err: unknown): never {
   throw err;
 }
 
+/** Where the phone app picks up after Google's page. */
+const APP_RETURN = "inframe://app/storage";
+
+/**
+ * Google can only send people back to this server, so an app that started the connection gets a
+ * small page: it opens InFrame by itself, and has a button for browsers that won't.
+ */
+function appReturnPage(status: string) {
+  const link = `${APP_RETURN}?storage=${encodeURIComponent(status)}`;
+  const [title, line] = status === "connected"
+    ? ["Google Drive is connected", "Your event photos will be kept there, at full size."]
+    : status === "cancelled"
+      ? ["Nothing was connected", "You can try again from InFrame whenever you like."]
+      : ["That didn't work", "Google Drive wasn't connected. Go back to InFrame and try again."];
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="0;url=${link}"><title>${title}</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-content:center;gap:12px;padding:24px;box-sizing:border-box;text-align:center;background:#FFF6F7;color:#26090F;font:16px/1.4 system-ui,sans-serif}h1{margin:0;font-size:28px;line-height:1.1}p{margin:0;color:#6E4650}a{margin-top:8px;padding:15px 22px;border-radius:14px;background:#FF5C86;color:#26090F;font-weight:700;text-decoration:none}</style>
+</head><body><h1>${title}</h1><p>${line}</p><a href="${link}">Go back to InFrame</a></body></html>`;
+}
+
 /** Safe in-app path to send the browser back to after OAuth. */
 const safeReturn = (value: unknown) =>
   typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : "/settings";
@@ -46,9 +66,10 @@ export async function storageRoutes(app: FastifyInstance) {
   // the signed `state` says who started the flow.
   app.get("/api/storage/google/callback", async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
-    const state = q.state ? await verifyState<{ uid: string; ret: string }>(q.state) : null;
-    const back = (status: string) =>
-      reply.redirect(`${config.appUrl}${safeReturn(state?.ret)}${safeReturn(state?.ret).includes("?") ? "&" : "?"}storage=${status}`);
+    const state = q.state ? await verifyState<{ uid: string; ret: string; app?: boolean }>(q.state) : null;
+    const back = (status: string) => state?.app
+      ? reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store").send(appReturnPage(status))
+      : reply.redirect(`${config.appUrl}${safeReturn(state?.ret)}${safeReturn(state?.ret).includes("?") ? "&" : "?"}storage=${status}`);
     if (!state) return reply.redirect(`${config.appUrl}/settings?storage=expired`);
     if (q.error || !q.code) return back("cancelled");
 
@@ -112,9 +133,9 @@ export async function storageRoutes(app: FastifyInstance) {
     });
 
     authed.post("/api/storage/google/start", async (req) => {
-      const body = parse(z.object({ returnTo: z.string().max(300).optional() }), req.body ?? {});
+      const body = parse(z.object({ returnTo: z.string().max(300).optional(), /** The phone app: come back to it, not to the website. */ app: z.boolean().optional() }), req.body ?? {});
       if (!googleSettings().enabled) throw badRequest("Google Drive isn't set up yet. The admin can add it in Admin → Settings.");
-      const state = await signState({ uid: req.user.id, ret: safeReturn(body.returnTo) });
+      const state = await signState({ uid: req.user.id, ret: safeReturn(body.returnTo), ...(body.app ? { app: true } : {}) });
       const url = oauthClient().generateAuthUrl({
         access_type: "offline",
         // Always ask, so Google always returns a refresh token.

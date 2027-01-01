@@ -62,6 +62,16 @@ export class GoogleDriveProvider implements StorageProvider {
     }
   }
 
+  async space(): Promise<{ used: number; total: number } | null> {
+    try {
+      const { data } = await this.drive.about.get({ fields: "storageQuota(limit,usage)" });
+      const total = Number(data.storageQuota?.limit ?? 0);
+      return total > 0 ? { used: Number(data.storageQuota?.usage ?? 0), total } : null;
+    } catch (err) {
+      throw wrap(err);
+    }
+  }
+
   async resolveFolder(input: string): Promise<FolderRef> {
     const id = parseDriveFolderId(input);
     if (!id) throw new StorageError("That doesn't look like a Google Drive folder link.");

@@ -42,6 +42,8 @@ export interface ByteRange {
 /** One connected account, scoped to whatever folders it can reach. */
 export interface StorageProvider {
   readonly name: ProviderName;
+  /** How full the account is, in bytes. null = it has no limit or doesn't say. */
+  space?(): Promise<{ used: number; total: number } | null>;
   /** Accepts a share link, a folder URL, or a raw folder id/handle. */
   resolveFolder(input: string): Promise<FolderRef>;
   createFolder(name: string, parentId?: string): Promise<FolderRef>;

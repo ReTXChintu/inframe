@@ -124,9 +124,18 @@ export async function uploadRoutes(app: FastifyInstance) {
     // Refused before a single byte is read: there's nowhere to put it yet.
     if (!access.event.storage_folder_id || !access.event.storage_connection_id) throw storagePendingError(access.isOwner);
     const q = parse(
-      z.object({ folderId: z.string().uuid().optional(), modifiedAt: z.string().max(40).optional() }),
+      z.object({
+        folderId: z.string().uuid().optional(),
+        modifiedAt: z.string().max(40).optional(),
+        /**
+         * When a video was filmed, as the clock on the phone said it: "2027-01-26T18:21:00", no zone. Photos
+         * carry this themselves (it wins over this one); a video would otherwise always be "added later".
+         */
+        takenAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/, "Use YYYY-MM-DDTHH:MM:SS.").optional(),
+      }),
       req.query,
     );
+    const takenAt = q.takenAt ? toDate(`${q.takenAt}Z`) : null;
     if (q.folderId && !(await one("SELECT 1 FROM folders WHERE id = $1 AND event_id = $2", [q.folderId, eventId]))) {
       throw badRequest("That album isn't in this event.");
     }
@@ -172,8 +181,8 @@ export async function uploadRoutes(app: FastifyInstance) {
 
     const row = await one<PhotoRow>(
       `INSERT INTO photos (event_id, folder_id, uploader_id, source, original_name, mime_type, media_type, size_bytes,
-                           spool_path, client_modified_at, face_status)
-       VALUES ($1, $2, $3, 'upload', $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+                           spool_path, client_modified_at, face_status, taken_at, sort_at)
+       VALUES ($1, $2, $3, 'upload', $4, $5, $6, $7, $8, $9, $10, $11::timestamptz, COALESCE($11::timestamptz, now())) RETURNING *`,
       [
         eventId,
         q.folderId ?? null,
@@ -185,6 +194,7 @@ export async function uploadRoutes(app: FastifyInstance) {
         spool,
         toDate(q.modifiedAt),
         mediaType === "video" ? "skipped" : "pending",
+        takenAt,
       ],
     );
     await enqueueIngest({ photoId: row!.id });

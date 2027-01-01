@@ -4,7 +4,7 @@ import { z } from "zod";
 import { one, query } from "../db/pool.js";
 import { randomToken } from "../lib/crypto.js";
 import { notFound, parse } from "../lib/errors.js";
-import { mimeFor } from "../lib/images.js";
+import { makeTile, mimeFor } from "../lib/images.js";
 import { cacheGet, cacheSet, mediaKey } from "../lib/media-cache.js";
 import { verifyMedia } from "../lib/media-urls.js";
 import { enqueueIngest } from "../jobs/queue.js";
@@ -86,7 +86,7 @@ async function rebuild(photoId: string) {
 export async function mediaRoutes(app: FastifyInstance) {
   app.get("/media/p/:id/:variant", async (req, reply) => {
     const { id, variant } = parse(
-      z.object({ id: z.string().uuid(), variant: z.enum(["thumb", "preview", "original"]) }),
+      z.object({ id: z.string().uuid(), variant: z.enum(["thumb", "tile", "preview", "original"]) }),
       req.params,
     );
     const q = req.query as Record<string, string | undefined>;
@@ -120,7 +120,7 @@ export async function mediaRoutes(app: FastifyInstance) {
       return reply.send(remote.stream);
     }
 
-    // Thumbnail / preview: memory cache, else the file in the photo's ".inframe" folder.
+    // Thumbnail / preview: memory cache, else the file in the photo's ".inframe" folder. A tile is the preview, smaller.
     const key = mediaKey(id, variant);
     const cached = cacheGet(key);
     if (cached) return sendWebp(reply, cached);
@@ -131,8 +131,12 @@ export async function mediaRoutes(app: FastifyInstance) {
       throw notFound("Preview");
     }
     try {
-      const { provider } = await eventStorage(photo.event_id);
-      const bytes = await provider.download(fileId);
+      let bytes = variant === "tile" ? cacheGet(mediaKey(id, "preview")) : undefined;
+      if (!bytes) {
+        const { provider } = await eventStorage(photo.event_id);
+        bytes = await provider.download(fileId);
+      }
+      if (variant === "tile") bytes = await makeTile(bytes);
       cacheSet(key, bytes);
       return sendWebp(reply, bytes);
     } catch (err) {

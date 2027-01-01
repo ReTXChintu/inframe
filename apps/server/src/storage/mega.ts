@@ -84,6 +84,11 @@ export class MegaProvider implements StorageProvider {
     return { id: node.nodeId!, name: node.name ?? "Folder", url: null };
   }
 
+  async space(): Promise<{ used: number; total: number } | null> {
+    const info = await (await this.storage()).getAccountInfo();
+    return info.spaceTotal > 0 ? { used: info.spaceUsed, total: info.spaceTotal } : null;
+  }
+
   async resolveFolder(input: string): Promise<FolderRef> {
     const storage = await this.storage(true);
     const handle = parseMegaHandle(input);

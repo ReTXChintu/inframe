@@ -1,0 +1,157 @@
+import { query } from "../db/pool.js";
+import { providerFor, type ConnectionRow } from "../storage/index.js";
+import { formatBytes, ownPhotoPredicate } from "./access.js";
+import { DAY_SQL } from "./gallery.js";
+import { RECAP_MIN } from "./moments.js";
+import { deliver, eventData, pushAvailable, sendDuePhotoBatches, sendHeldPushes } from "./push.js";
+import type { NoticeFacts, NoticeKind } from "./voice.js";
+
+/*
+ * Notifications with a time of day, on each person's own clock (the phone tells us its offset; no
+ * offset, none of these): an event starts today (10 am), the recap the day after it ends (10 am),
+ * one year ago (9 am), your favourite of the day (9 pm); and storage that's nearly full, looked at
+ * twice a day. Each goes out once: `push_sent` remembers.
+ */
+
+interface Due {
+  user_id: string;
+  ref: string;
+  event_id: string;
+  event: string;
+  facts?: NoticeFacts;
+}
+
+/** Everyone with a phone here, on their own clock; `clock.now` is their wall time. */
+const CLOCK = `clock AS (
+  SELECT p.user_id, ($1::timestamptz AT TIME ZONE 'UTC') + make_interval(mins => p.utc_offset_minutes) AS now
+    FROM notification_prefs p
+   WHERE p.utc_offset_minutes IS NOT NULL AND EXISTS (SELECT 1 FROM device_tokens d WHERE d.user_id = p.user_id)
+)`;
+const atHour = (h: number) => `extract(hour FROM clock.now) = ${h}`;
+const unsent = (kind: NoticeKind, ref: string) =>
+  `NOT EXISTS (SELECT 1 FROM push_sent s WHERE s.user_id = clock.user_id AND s.kind = '${kind}' AND s.ref = ${ref})`;
+const lastDay = "COALESCE(e.ends_on, e.starts_on)";
+
+async function send(kind: NoticeKind, type: string, due: Due[], now: Date, open?: string): Promise<number> {
+  let n = 0;
+  for (const d of due) {
+    // Whoever writes the row sends it.
+    const claimed = await query("INSERT INTO push_sent (user_id, kind, ref) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING 1", [d.user_id, kind, d.ref]);
+    if (!claimed.length) continue;
+    if ((await deliver(d.user_id, kind, { event: d.event, ...d.facts }, eventData(type, d.event_id, open), now)) !== "off") n += 1;
+  }
+  return n;
+}
+
+export async function sendTimedPushes(now = new Date()): Promise<number> {
+  if (!pushAvailable()) return 0;
+
+  const starting = await query<Due & { days: number }>(
+    `WITH ${CLOCK}
+     SELECT clock.user_id, e.id AS event_id, e.id::text AS ref, e.name AS event, (${lastDay} - e.starts_on + 1)::int AS days
+       FROM clock JOIN event_members m ON m.user_id = clock.user_id JOIN events e ON e.id = m.event_id
+      WHERE ${atHour(10)} AND e.starts_on = clock.now::date AND ${unsent("start", "e.id::text")}`,
+    [now],
+  );
+  const over = await query<Due>(
+    `WITH ${CLOCK}
+     SELECT clock.user_id, e.id AS event_id, e.id::text AS ref, e.name AS event
+       FROM clock JOIN event_members m ON m.user_id = clock.user_id JOIN events e ON e.id = m.event_id
+      WHERE ${atHour(10)} AND ${lastDay} = clock.now::date - 1 AND (m.role <> 'member' OR e.guests_see_all)
+        AND (SELECT count(*) FROM photos p WHERE p.event_id = e.id AND p.status = 'ready') >= ${RECAP_MIN}
+        AND ${unsent("recap", "e.id::text")}`,
+    [now],
+  );
+  // One a day at most, from the most recent year.
+  const yearsAgo = await query<Due & { years: number }>(
+    `WITH ${CLOCK}
+     SELECT DISTINCT ON (clock.user_id) clock.user_id, e.id AS event_id, clock.now::date::text AS ref, e.name AS event,
+            (extract(year FROM clock.now) - extract(year FROM p.taken_at AT TIME ZONE 'UTC'))::int AS years
+       FROM clock JOIN event_members m ON m.user_id = clock.user_id JOIN events e ON e.id = m.event_id
+       JOIN photos p ON p.event_id = e.id AND p.status = 'ready' AND p.taken_at IS NOT NULL
+      WHERE ${atHour(9)} AND to_char(p.taken_at AT TIME ZONE 'UTC', 'MM-DD') = to_char(clock.now, 'MM-DD')
+        AND ${DAY_SQL} < to_char(clock.now, 'YYYY-MM-DD')
+        AND (m.role <> 'member' OR e.guests_see_all OR ${ownPhotoPredicate("clock.user_id")})
+        AND ${unsent("year", "clock.now::date::text")}
+      ORDER BY clock.user_id, p.taken_at DESC`,
+    [now],
+  );
+  const loved = await query<Due>(
+    `WITH ${CLOCK}
+     SELECT DISTINCT ON (clock.user_id) clock.user_id, e.id AS event_id, clock.now::date::text AS ref, e.name AS event
+       FROM clock JOIN favorites f ON f.user_id = clock.user_id JOIN photos p ON p.id = f.photo_id AND p.status = 'ready'
+       JOIN events e ON e.id = p.event_id JOIN event_members m ON m.event_id = e.id AND m.user_id = clock.user_id
+       JOIN notification_prefs np ON np.user_id = clock.user_id
+      WHERE ${atHour(21)}
+        AND ((f.created_at AT TIME ZONE 'UTC') + make_interval(mins => np.utc_offset_minutes))::date = clock.now::date
+        AND ${unsent("fav", "clock.now::date::text")}
+      ORDER BY clock.user_id, f.created_at DESC`,
+    [now],
+  );
+  return (
+    (await send("start", "STARTS", starting.map((d) => ({ ...d, facts: { days: d.days } })), now)) +
+    (await send("recap", "RECAP", over, now, "play=recap")) +
+    (await send("year", "YEAR", yearsAgo.map((d) => ({ ...d, facts: { years: d.years } })), now)) +
+    (await send("fav", "FAVOURITE", loved, now, "view=favorites"))
+  );
+}
+
+/** Nearly full: this much of the account is used. */
+export const FULL_AT = 0.9;
+const STORE_NAMES: Record<string, string> = { gdrive: "Google Drive", mega: "MEGA", memory: "storage" };
+
+/**
+ * Asks each account that keeps an event how full it is, and tells its owner once a month while it's
+ * nearly full. Accounts that don't say (unlimited ones, or a provider that can't) are left alone.
+ */
+export async function checkStorageRoom(now = new Date()): Promise<number> {
+  if (!pushAvailable()) return 0;
+  const conns = await query<ConnectionRow & { event_id: string; event: string; avg_bytes: number | null }>(
+    `SELECT DISTINCT ON (c.id) c.*, e.id AS event_id, e.name AS event,
+            (SELECT avg(p.size_bytes)::bigint FROM photos p JOIN events x ON x.id = p.event_id
+              WHERE x.storage_connection_id = c.id AND p.media_type = 'image' AND p.size_bytes > 0) AS avg_bytes
+       FROM storage_connections c JOIN events e ON e.storage_connection_id = c.id
+      WHERE c.status = 'ok' AND EXISTS (SELECT 1 FROM device_tokens d WHERE d.user_id = c.user_id)
+      ORDER BY c.id, e.created_at DESC`,
+  );
+  let n = 0;
+  for (const c of conns) {
+    try {
+      const space = await providerFor(c).space?.();
+      if (!space || space.total <= 0 || space.used / space.total < FULL_AT) continue;
+      const facts: NoticeFacts = {
+        store: STORE_NAMES[c.provider] ?? "storage",
+        used: formatBytes(space.used),
+        size: formatBytes(space.total),
+        room: c.avg_bytes ? Math.floor(Math.max(0, space.total - space.used) / c.avg_bytes) : null,
+      };
+      n += await send("full", "STORAGE", [{ user_id: c.user_id, ref: `${c.id}:${now.toISOString().slice(0, 7)}`, event_id: c.event_id, event: c.event, facts }], now);
+    } catch {
+      // The account can't be reached right now; the sync job reports that where it matters.
+    }
+  }
+  return n;
+}
+
+let loop: NodeJS.Timeout | null = null;
+let roomLoop: NodeJS.Timeout | null = null;
+
+/** Everything that's due, every minute, from the API process. */
+export function startPushLoop(log: { warn: (o: object, m: string) => void }): void {
+  if (loop) return;
+  const guard = (what: string, job: () => Promise<unknown>) => void job().catch((err) => log.warn({ err }, `push: couldn't send ${what}`));
+  loop = setInterval(() => {
+    guard("photo batches", sendDuePhotoBatches);
+    guard("held notifications", sendHeldPushes);
+    guard("timed notifications", sendTimedPushes);
+  }, 60_000);
+  roomLoop = setInterval(() => guard("storage warnings", checkStorageRoom), 12 * 60 * 60_000);
+  loop.unref?.();
+  roomLoop.unref?.();
+}
+
+export function stopPushLoop(): void {
+  if (loop) clearInterval(loop);
+  if (roomLoop) clearInterval(roomLoop);
+  loop = roomLoop = null;
+}

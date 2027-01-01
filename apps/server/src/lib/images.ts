@@ -123,6 +123,14 @@ export async function makeDerivatives(input: Buffer): Promise<Derivatives> {
   return { thumb, preview, width, height, takenAt: readTakenAt(meta.exif) };
 }
 
+/** The whole picture at up to 900 px, made from its preview when a gallery first asks. */
+export async function makeTile(preview: Buffer): Promise<Buffer> {
+  return sharp(preview, { failOn: "none" })
+    .resize({ width: 900, height: 900, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 76 })
+    .toBuffer();
+}
+
 function readTakenAt(exif: Buffer | undefined): Date | null {
   if (!exif) return null;
   try {

@@ -20,7 +20,7 @@ import {
   StorageError,
 } from "../storage/index.js";
 import type { StorageProvider } from "../storage/types.js";
-import { notePhotoReady } from "../services/push.js";
+import { noteMatches, notePhotoReady } from "../services/push.js";
 import {
   boss,
   enqueueFaces,
@@ -175,7 +175,7 @@ async function ingest(job: PgBoss.JobWithMetadata<IngestJob>) {
               taken_at = COALESCE($4, taken_at), sort_at = COALESCE($4, taken_at, sort_at),
               thumb_file_id = $5, preview_file_id = $6, duration_ms = COALESCE($7, duration_ms),
               face_status = CASE WHEN $8 THEN 'skipped' ELSE face_status END,
-              spool_path = NULL, updated_at = now()
+              spool_path = NULL, ready_at = COALESCE(ready_at, now()), updated_at = now()
         WHERE id = $1`,
       [photoId, d?.width ?? null, d?.height ?? null, d?.takenAt ?? null, thumbId, previewId, durationMs, isVideo],
     );
@@ -246,6 +246,9 @@ async function detectFaces(job: PgBoss.JobWithMetadata<FacesJob>) {
 
     emitStatus(photo.event_id, photoId, { faceStatus: "done", faceCount: faces.length, matchCount: hits.length });
 
+    // "You're in 6 new photos", in the same batch as the photos themselves.
+    await noteMatches(photoId, hits).catch(() => {});
+
     const byOwner = new Map<string, { id: string; name: string; kind: string }[]>();
     for (const h of hits) {
       const list = byOwner.get(h.owner_id) ?? [];
@@ -273,6 +276,7 @@ export async function trashDerivatives(
   photo: { id: string; thumb_file_id: string | null; preview_file_id: string | null },
 ) {
   cacheDelete(mediaKey(photo.id, "thumb"));
+  cacheDelete(mediaKey(photo.id, "tile"));
   cacheDelete(mediaKey(photo.id, "preview"));
   if (!provider) return;
   for (const id of [photo.thumb_file_id, photo.preview_file_id]) {

@@ -9,7 +9,7 @@ import { startDatabase } from "./support.js";
 
 /*
  * Push notifications: phones registered per user, who hears about joins and invites, and new
- * photos told in batches (at most one per event per person every 30 minutes, never to the person
+ * photos told in batches (at most one per event per person an hour, never to the person
  * who added them, and to guests only when the event shares everyone's photos). Firebase is a fake.
  */
 
@@ -93,8 +93,12 @@ async function event(ownerId: string, name: string, guestsSeeAll = true) {
 const member = (eventId: string, userId: string, role: "cohost" | "member") =>
   pool.query("INSERT INTO event_members (event_id, user_id, role) VALUES ($1, $2, $3)", [eventId, userId, role]);
 
-const settle = () => new Promise((r) => setTimeout(r, 100));
 const to = (phone: string) => sent.filter((s) => s.token === phone);
+/** Requests answer before their notifications go out: waits for this phone's, then a little longer for any that shouldn't come. */
+const settle = async (phone: string) => {
+  for (let i = 0; i < 100 && !to(phone).length; i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 100));
+};
 
 describe("phones", () => {
   test("register, move to whoever signs in on that phone, unregister", async () => {
@@ -124,7 +128,7 @@ describe("joins", () => {
     await pool.query("UPDATE events SET join_enabled = true WHERE id = $1", [id]);
     const res = await app.inject({ method: "POST", url: `/api/join/${code}`, headers: { authorization: guest.auth } });
     assert.equal(res.statusCode, 200, res.body);
-    await settle();
+    await settle(owner.phone);
     assert.deepEqual(
       to(owner.phone).map((s) => [s.title, s.data.type, s.data.link]),
       [["gus joined Goa", "JOINED", `inframe://app/events/${id}`]],
@@ -152,15 +156,15 @@ describe("new photos", () => {
     assert.deepEqual(to(guest.phone).map((s) => s.title), ["1 new photo in Lisbon"]);
     assert.equal(to(owner.phone)[0]?.data.link, `inframe://app/events/${id}`);
 
-    // More within 30 minutes wait; after that, one more notification with all of them.
+    // More within the hour wait; after that, one more notification with all of them.
     sent.length = 0;
     await push.notePhotoReady(id, guest.id);
     await push.notePhotoReady(id, guest.id);
-    assert.equal(await push.sendDuePhotoBatches(new Date(t0.getTime() + 10 * 60_000)), 0);
+    assert.equal(await push.sendDuePhotoBatches(new Date(t0.getTime() + 31 * 60_000)), 0);
     assert.equal(sent.length, 0);
-    assert.equal(await push.sendDuePhotoBatches(new Date(t0.getTime() + 31 * 60_000)), 2);
+    assert.equal(await push.sendDuePhotoBatches(new Date(t0.getTime() + 61 * 60_000)), 2);
     assert.deepEqual(to(owner.phone).map((s) => s.title), ["2 new photos in Lisbon"]);
-    assert.equal(await push.sendDuePhotoBatches(new Date(t0.getTime() + 62 * 60_000)), 0, "nothing new: nothing sent");
+    assert.equal(await push.sendDuePhotoBatches(new Date(t0.getTime() + 122 * 60_000)), 0, "nothing new: nothing sent");
   });
 
   test("guests hear only when the event shares everyone's photos; storage-folder photos are the owner's own", async () => {
@@ -210,7 +214,7 @@ describe("added from Trippin", () => {
       payload: body,
     });
     assert.equal(res.statusCode, 200, res.body);
-    await settle();
+    await settle(friend.phone);
     const eventId = res.json().remoteId as string;
     assert.deepEqual(
       to(friend.phone).map((s) => [s.title, s.data.type, s.data.link]),

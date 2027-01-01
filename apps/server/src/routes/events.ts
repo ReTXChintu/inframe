@@ -13,6 +13,7 @@ import {
   guestUsage,
   hostAccess,
   ownerAccess,
+  ownPhotoPredicate,
   storagePendingError,
   type EventAccess,
   type EventRow,
@@ -21,6 +22,8 @@ import {
 import { loadConnection } from "../storage/index.js";
 import { parseId, PERSON_COLUMNS, serializePerson, type PersonRow } from "./shared.js";
 import { ownConnection, pickFolder } from "./storage.js";
+import { eventFaces, eventIsOver, eventPeeks, newSince, RECAP_MIN, recapReady } from "../services/moments.js";
+import { today } from "./moments.js";
 
 const KINDS = ["trip", "wedding", "party", "other"] as const;
 const isoDate = z
@@ -56,6 +59,8 @@ export async function uniqueJoinCode(): Promise<string> {
 }
 
 const coverUrl = (photoId: string | null) => (photoId ? photoUrl(photoId, "thumb") : null);
+/** The whole picture, for a cover drawn wider than the 480 px square. */
+const coverLargeUrl = (photoId: string | null, variant: "tile" | "preview") => (photoId ? photoUrl(photoId, variant) : null);
 
 /** The app (Trippin) this event is linked to, if any — `linked: false` once it was unlinked. */
 const externalLink = (e: Pick<EventRow, "external_source" | "external_url" | "external_linked">) =>
@@ -66,6 +71,7 @@ const storagePending = (e: Pick<EventRow, "storage_folder_id">) => !e.storage_fo
 
 interface Counts {
   all: number;
+  videos: number;
   me: number;
   favorites: number;
   uploads: number;
@@ -74,11 +80,12 @@ interface Counts {
   processing: number;
 }
 
-async function eventDetail(access: EventAccess, userId: string) {
+async function eventDetail(access: EventAccess, userId: string, day = new Date().toISOString().slice(0, 10)) {
   const e = access.event;
   const counts = (await one<Counts>(
     `SELECT
        (SELECT count(*)::int FROM photos p WHERE p.event_id = $1 AND p.status = 'ready') AS all,
+       (SELECT count(*)::int FROM photos p WHERE p.event_id = $1 AND p.status = 'ready' AND p.media_type = 'video') AS videos,
        (SELECT count(*)::int FROM photo_matches pm JOIN photos p ON p.id = pm.photo_id
           JOIN people pp ON pp.id = pm.person_id
          WHERE p.event_id = $1 AND p.status = 'ready' AND pp.owner_id = $2 AND pp.kind = 'self') AS me,
@@ -158,6 +165,7 @@ async function eventDetail(access: EventAccess, userId: string) {
     joinCode: access.isHost || e.join_enabled ? e.join_code : null,
     coverPhotoId: e.cover_photo_id,
     coverUrl: coverUrl(e.cover_photo_id ?? autoCover),
+    coverLargeUrl: coverLargeUrl(e.cover_photo_id ?? autoCover, "preview"),
     external: externalLink(e),
     storage: {
       connected: Boolean(storage && e.storage_folder_id),
@@ -176,6 +184,8 @@ async function eventDetail(access: EventAccess, userId: string) {
     },
     counts: {
       all: access.canViewAll ? counts.all : null,
+      /** Of those, how many are videos (videos aren't searched for faces). */
+      videos: access.canViewAll ? counts.videos : null,
       me: counts.me,
       favorites: counts.favorites,
       uploads: counts.uploads,
@@ -183,6 +193,12 @@ async function eventDetail(access: EventAccess, userId: string) {
       failed: access.isHost ? counts.failed : null,
       processing: access.isHost ? counts.processing : null,
     },
+    /** What others added since your last visit (POST /api/events/:id/seen marks one). `since` null = you haven't opened it yet. */
+    newSince: await newSince(access, userId),
+    /** The event is over and has enough photos: GET /api/events/:id/recap has the cards. */
+    recapReady: await recapReady(access, day),
+    /** The first few people, for a row of faces. */
+    faces: (await eventFaces(userId, [e.id])).get(e.id) ?? [],
     folders,
     people: people.map((p) => ({ ...serializePerson(p), eventCount: p.event_count })),
   };
@@ -199,8 +215,13 @@ export async function eventRoutes(app: FastifyInstance) {
       my_count: number;
       cover_id: string | null;
       provider: string | null;
+      video_count: number;
+      new_count: number;
+      new_mine: number;
     }>(
       `SELECT e.*, m.role,
+              (SELECT count(*)::int FROM photos p WHERE p.event_id = e.id AND p.status = 'ready' AND p.media_type = 'video') AS video_count,
+              fresh.n AS new_count, fresh.mine AS new_mine,
               (SELECT count(*)::int FROM photos p WHERE p.event_id = e.id AND p.status = 'ready') AS photo_count,
               (SELECT count(*)::int FROM event_members mm WHERE mm.event_id = e.id) AS member_count,
               (SELECT count(*)::int FROM photo_matches pm JOIN photos p ON p.id = pm.photo_id
@@ -213,9 +234,21 @@ export async function eventRoutes(app: FastifyInstance) {
          FROM events e
          JOIN event_members m ON m.event_id = e.id AND m.user_id = $1
          LEFT JOIN storage_connections c ON c.id = e.storage_connection_id
+         -- Added by others since this person last opened it, and how many of those they're in.
+         CROSS JOIN LATERAL (
+           SELECT count(*)::int AS n,
+                  count(*) FILTER (WHERE (m.role <> 'member' OR e.face_search) AND EXISTS (SELECT 1 FROM photo_matches pm JOIN people pp ON pp.id = pm.person_id
+                                                  WHERE pm.photo_id = p.id AND pp.owner_id = $1 AND pp.kind = 'self'))::int AS mine
+             FROM photos p
+            WHERE p.event_id = e.id AND p.status = 'ready' AND COALESCE(p.ready_at, p.created_at) > m.last_seen_at
+              AND p.uploader_id IS DISTINCT FROM $1 AND (m.role <> 'member' OR e.guests_see_all OR ${ownPhotoPredicate("$1")})
+         ) fresh
         ORDER BY COALESCE(e.starts_on, e.created_at::date) DESC, e.created_at DESC`,
       [req.user.id],
     );
+    const day = parse(z.object({ today }), req.query).today;
+    const peeks = await eventPeeks(req.user.id, 4);
+    const faces = await eventFaces(req.user.id, rows.map((e) => e.id));
     return {
       events: rows.map((e) => ({
         id: e.id,
@@ -226,9 +259,18 @@ export async function eventRoutes(app: FastifyInstance) {
         createdAt: e.created_at,
         role: e.role,
         photoCount: e.photo_count,
+        videoCount: e.video_count,
+        /** Added by others since you last opened it, and how many of those you're in. */
+        newCount: e.new_count,
+        newMine: e.new_mine,
+        recapReady: (e.role !== "member" || e.guests_see_all) && eventIsOver(e, day) && e.photo_count >= RECAP_MIN,
+        /** Its newest photos (at most four) and first people (at most five). */
+        photos: peeks.get(e.id) ?? [],
+        faces: faces.get(e.id) ?? [],
         memberCount: e.member_count,
         myCount: e.my_count,
         coverUrl: coverUrl(e.cover_id),
+        coverLargeUrl: coverLargeUrl(e.cover_id, "tile"),
         provider: e.provider,
         storagePending: storagePending(e),
         external: externalLink(e),
@@ -237,20 +279,20 @@ export async function eventRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/events", async (req, reply) => {
-    const body = parse(z.object({ ...eventFields, storage: storageChoice }), req.body);
+    // No storage = "pick later": people can join, and photos wait until the owner picks a place.
+    const body = parse(z.object({ ...eventFields, storage: storageChoice.nullish() }), req.body);
     checkDates(body.startsOn, body.endsOn);
-    const conn = await ownConnection(body.storage.connectionId, req.user.id);
-    const { folder, created } = await pickFolder(conn, req.user.id, {
-      folder: body.storage.folder,
-      createNamed: `InFrame · ${body.name}`,
-    });
+    const conn = body.storage ? await ownConnection(body.storage.connectionId, req.user.id) : null;
+    const { folder, created } = conn
+      ? await pickFolder(conn, req.user.id, { folder: body.storage!.folder, createNamed: `InFrame · ${body.name}` })
+      : { folder: null, created: true };
     const code = await uniqueJoinCode();
     const event = await tx(async (db) => {
       const row = await one<{ id: string }>(
         `INSERT INTO events (owner_id, name, kind, starts_on, ends_on, join_code,
                              storage_connection_id, storage_folder_id, storage_folder_name, storage_folder_url)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [req.user.id, body.name, body.kind, body.startsOn, body.endsOn, code, conn.id, folder.id, folder.name, folder.url],
+        [req.user.id, body.name, body.kind, body.startsOn, body.endsOn, code, conn?.id ?? null, folder?.id ?? null, folder?.name ?? null, folder?.url ?? null],
         db,
       );
       await db.query("INSERT INTO event_members (event_id, user_id, role) VALUES ($1, $2, 'owner')", [row!.id, req.user.id]);
@@ -264,7 +306,7 @@ export async function eventRoutes(app: FastifyInstance) {
 
   app.get("/api/events/:id", async (req) => {
     const access = await eventAccess(parseId(req.params), req.user.id);
-    return { event: await eventDetail(access, req.user.id) };
+    return { event: await eventDetail(access, req.user.id, parse(z.object({ today }), req.query).today) };
   });
 
   app.patch("/api/events/:id", async (req) => {

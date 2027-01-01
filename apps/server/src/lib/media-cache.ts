@@ -41,4 +41,4 @@ export function cacheDelete(key: string) {
   }
 }
 
-export const mediaKey = (photoId: string, variant: "thumb" | "preview") => `${photoId}:${variant}`;
+export const mediaKey = (photoId: string, variant: "thumb" | "tile" | "preview") => `${photoId}:${variant}`;

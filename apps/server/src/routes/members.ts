@@ -28,9 +28,12 @@ async function addMember(eventId: string, userId: string, role: "cohost" | "memb
   if (inserted?.fresh) {
     toEvent(eventId, "event:members", { eventId });
     // The owner hears who joined (by code or invite).
-    const event = await one<{ owner_id: string; name: string }>("SELECT owner_id, name FROM events WHERE id = $1", [eventId]);
+    const event = await one<{ owner_id: string; name: string; people: number }>(
+      "SELECT owner_id, name, (SELECT count(*)::int FROM event_members m WHERE m.event_id = e.id) AS people FROM events e WHERE id = $1",
+      [eventId],
+    );
     if (event && event.owner_id !== userId) {
-      notify(event.owner_id, { title: `${await displayName(userId)} joined ${event.name}`, body: "Their photos show up as they add them.", data: eventData("JOINED", eventId) });
+      notify(event.owner_id, "join", { who: await displayName(userId), event: event.name, people: event.people }, eventData("JOINED", eventId));
     }
   }
   return { matched };
@@ -39,7 +42,8 @@ async function addMember(eventId: string, userId: string, role: "cohost" | "memb
 const eventPreview = async (eventId: string) =>
   one(
     `SELECT e.id, e.name, e.kind, e.starts_on AS "startsOn", e.ends_on AS "endsOn", u.name AS "ownerName",
-            (SELECT count(*)::int FROM event_members m WHERE m.event_id = e.id) AS "memberCount"
+            (SELECT count(*)::int FROM event_members m WHERE m.event_id = e.id) AS "memberCount",
+            (SELECT count(*)::int FROM photos p WHERE p.event_id = e.id AND p.status = 'ready') AS "photoCount"
        FROM events e JOIN users u ON u.id = e.owner_id WHERE e.id = $1`,
     [eventId],
   );
@@ -51,8 +55,9 @@ export async function memberRoutes(app: FastifyInstance) {
   app.get("/api/events/:id/members", async (req) => {
     const id = parseId(req.params);
     const access = await eventAccess(id, req.user.id);
-    const rows = await query<{ user_id: string; name: string; email: string; role: string; joined_at: Date }>(
-      `SELECT m.user_id, u.name, u.email, m.role, m.joined_at
+    const rows = await query<{ user_id: string; name: string; email: string; role: string; joined_at: Date; added: number }>(
+      `SELECT m.user_id, u.name, u.email, m.role, m.joined_at,
+              (SELECT count(*)::int FROM photos p WHERE p.event_id = m.event_id AND p.uploader_id = m.user_id AND p.status = 'ready') AS added
          FROM event_members m JOIN users u ON u.id = m.user_id
         WHERE m.event_id = $1
         ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'cohost' THEN 1 ELSE 2 END, lower(u.name)`,
@@ -66,6 +71,8 @@ export async function memberRoutes(app: FastifyInstance) {
         email: access.isHost || m.user_id === req.user.id ? m.email : null,
         role: m.role,
         joinedAt: m.joined_at,
+        /** Photos and videos they added. null = the event hides everyone's photos from you. */
+        addedCount: access.canViewAll || m.user_id === req.user.id ? m.added : null,
         isYou: m.user_id === req.user.id,
       })),
     };
@@ -192,11 +199,9 @@ export async function memberRoutes(app: FastifyInstance) {
       const invitee = await one<{ id: string }>("SELECT id FROM users WHERE email = $1", [to]);
       if (invitee) {
         toUser(invitee.id, "invites:changed", {});
-        notify(invitee.id, {
-          title: `${req.user.name} invited you to ${e.name}`,
-          body: body.role === "cohost" ? "As a co-host. Open InFrame to accept." : "Open InFrame to accept and add your photos.",
-          data: { type: "INVITE", eventId: id },
-        });
+        const total = (await one<{ n: number }>("SELECT count(*)::int AS n FROM photos WHERE event_id = $1 AND status = 'ready'", [id]))?.n ?? 0;
+        // No link: they aren't a member yet, so the event itself wouldn't open.
+        notify(invitee.id, "inv", { who: req.user.name, event: e.name, total, cohost: body.role === "cohost" }, { type: "INVITE", eventId: id });
       }
       sent++;
     }
@@ -228,7 +233,9 @@ export async function memberRoutes(app: FastifyInstance) {
     const rows = await query(
       `SELECT i.id, i.role, i.created_at AS "createdAt", u.name AS "invitedBy",
               e.id AS "eventId", e.name AS "eventName", e.kind AS "eventKind",
-              e.starts_on AS "startsOn", e.ends_on AS "endsOn"
+              e.starts_on AS "startsOn", e.ends_on AS "endsOn",
+              (SELECT count(*)::int FROM event_members m WHERE m.event_id = e.id) AS "memberCount",
+              (SELECT count(*)::int FROM photos p WHERE p.event_id = e.id AND p.status = 'ready') AS "photoCount"
          FROM event_invites i
          JOIN events e ON e.id = i.event_id
          LEFT JOIN users u ON u.id = i.invited_by
