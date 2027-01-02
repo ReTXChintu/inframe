@@ -5,7 +5,8 @@ import { one, query, tx } from "../db/pool.js";
 import { joinCode } from "../lib/crypto.js";
 import { badRequest, conflict, forbidden, notFound, parse } from "../lib/errors.js";
 import { photoUrl } from "../lib/media-urls.js";
-import { enqueueFaces, enqueueIngest, enqueueSync } from "../jobs/queue.js";
+import { enqueueFaces, enqueueIngest, enqueueTrash } from "../jobs/queue.js";
+import { removeSpool } from "../lib/spool.js";
 import { toEvent } from "../realtime/io.js";
 import {
   eventAccess,
@@ -14,14 +15,12 @@ import {
   hostAccess,
   ownerAccess,
   ownPhotoPredicate,
-  storagePendingError,
   type EventAccess,
   type EventRow,
   type Role,
 } from "../services/access.js";
-import { loadConnection } from "../storage/index.js";
+import { eventBytes, eventMaxBytes, poolPaused, trashOf } from "../storage/pool.js";
 import { parseId, PERSON_COLUMNS, serializePerson, type PersonRow } from "./shared.js";
-import { ownConnection, pickFolder } from "./storage.js";
 import { eventFaces, eventIsOver, eventPeeks, newSince, RECAP_MIN, recapReady } from "../services/moments.js";
 import { today } from "./moments.js";
 
@@ -39,12 +38,6 @@ const eventFields = {
   startsOn: isoDate,
   endsOn: isoDate,
 };
-
-const storageChoice = z.object({
-  connectionId: z.string().uuid("Pick where photos are stored."),
-  /** Share link / URL / path of an existing folder. Empty = create a new folder. */
-  folder: z.string().trim().max(500).optional().nullable(),
-});
 
 function checkDates(startsOn: string | null | undefined, endsOn: string | null | undefined) {
   if (startsOn && endsOn && endsOn < startsOn) throw badRequest("The end date is before the start date.");
@@ -65,9 +58,6 @@ const coverLargeUrl = (photoId: string | null, variant: "tile" | "preview") => (
 /** The app (Trippin) this event is linked to, if any — `linked: false` once it was unlinked. */
 const externalLink = (e: Pick<EventRow, "external_source" | "external_url" | "external_linked">) =>
   e.external_source ? { source: e.external_source, url: e.external_url, linked: e.external_linked === true } : null;
-
-/** No storage folder picked yet (an event Trippin created starts like this): nothing can be added until the owner picks one. */
-const storagePending = (e: Pick<EventRow, "storage_folder_id">) => !e.storage_folder_id;
 
 interface Counts {
   all: number;
@@ -117,12 +107,7 @@ async function eventDetail(access: EventAccess, userId: string, day = new Date()
     [userId, e.id],
   );
 
-  const storage = e.storage_connection_id
-    ? await one<{ provider: string; account_label: string; status: string; last_error: string | null; user_id: string }>(
-        "SELECT provider, account_label, status, last_error, user_id FROM storage_connections WHERE id = $1",
-        [e.storage_connection_id],
-      )
-    : undefined;
+  const paused = await poolPaused();
   const owner = await one<{ id: string; name: string }>("SELECT id, name FROM users WHERE id = $1", [e.owner_id]);
 
   // A guest sees how much of the event's per-guest allowance they have left; hosts have no cap.
@@ -149,7 +134,7 @@ async function eventDetail(access: EventAccess, userId: string, day = new Date()
     isOwner: access.isOwner,
     can: {
       viewAll: access.canViewAll,
-      upload: access.canUpload && Boolean(storage && e.storage_folder_id),
+      upload: access.canUpload && !paused,
       faceSearch: access.canFaceSearch,
     },
     settings: {
@@ -168,19 +153,12 @@ async function eventDetail(access: EventAccess, userId: string, day = new Date()
     coverLargeUrl: coverLargeUrl(e.cover_photo_id ?? autoCover, "preview"),
     external: externalLink(e),
     storage: {
-      connected: Boolean(storage && e.storage_folder_id),
-      pending: storagePending(e),
-      provider: storage?.provider ?? null,
-      folderName: e.storage_folder_name,
-      // Account and link details are for hosts only.
-      accountLabel: access.isHost ? (storage?.account_label ?? null) : null,
-      folderUrl: access.isHost ? e.storage_folder_url : null,
-      connectionId: access.isOwner ? e.storage_connection_id : null,
-      status: storage?.status ?? null,
-      error: access.isHost ? (storage?.last_error ?? null) : null,
-      syncState: e.sync_state,
-      syncError: access.isHost ? e.sync_error : null,
-      lastSyncedAt: e.last_synced_at,
+      /** New photos can be added (the same for every event). Otherwise `paused` says why. */
+      connected: !paused,
+      paused,
+      // For hosts: how much of what the event may hold is used.
+      usedBytes: access.isHost ? await eventBytes(e.id) : null,
+      maxBytes: access.isHost ? eventMaxBytes(e) : null,
     },
     counts: {
       all: access.canViewAll ? counts.all : null,
@@ -214,7 +192,6 @@ export async function eventRoutes(app: FastifyInstance) {
       member_count: number;
       my_count: number;
       cover_id: string | null;
-      provider: string | null;
       video_count: number;
       new_count: number;
       new_mine: number;
@@ -229,11 +206,9 @@ export async function eventRoutes(app: FastifyInstance) {
                 WHERE p.event_id = e.id AND p.status = 'ready' AND pp.owner_id = $1 AND pp.kind = 'self') AS my_count,
               COALESCE(e.cover_photo_id, CASE WHEN m.role <> 'member' OR e.guests_see_all THEN
                 (SELECT p.id FROM photos p WHERE p.event_id = e.id AND p.status = 'ready' ORDER BY p.sort_at DESC LIMIT 1)
-              END) AS cover_id,
-              c.provider
+              END) AS cover_id
          FROM events e
          JOIN event_members m ON m.event_id = e.id AND m.user_id = $1
-         LEFT JOIN storage_connections c ON c.id = e.storage_connection_id
          -- Added by others since this person last opened it, and how many of those they're in.
          CROSS JOIN LATERAL (
            SELECT count(*)::int AS n,
@@ -271,35 +246,24 @@ export async function eventRoutes(app: FastifyInstance) {
         myCount: e.my_count,
         coverUrl: coverUrl(e.cover_id),
         coverLargeUrl: coverLargeUrl(e.cover_id, "tile"),
-        provider: e.provider,
-        storagePending: storagePending(e),
         external: externalLink(e),
       })),
     };
   });
 
   app.post("/api/events", async (req, reply) => {
-    // No storage = "pick later": people can join, and photos wait until the owner picks a place.
-    const body = parse(z.object({ ...eventFields, storage: storageChoice.nullish() }), req.body);
+    const body = parse(z.object(eventFields), req.body);
     checkDates(body.startsOn, body.endsOn);
-    const conn = body.storage ? await ownConnection(body.storage.connectionId, req.user.id) : null;
-    const { folder, created } = conn
-      ? await pickFolder(conn, req.user.id, { folder: body.storage!.folder, createNamed: `InFrame · ${body.name}` })
-      : { folder: null, created: true };
     const code = await uniqueJoinCode();
     const event = await tx(async (db) => {
       const row = await one<{ id: string }>(
-        `INSERT INTO events (owner_id, name, kind, starts_on, ends_on, join_code,
-                             storage_connection_id, storage_folder_id, storage_folder_name, storage_folder_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [req.user.id, body.name, body.kind, body.startsOn, body.endsOn, code, conn?.id ?? null, folder?.id ?? null, folder?.name ?? null, folder?.url ?? null],
+        "INSERT INTO events (owner_id, name, kind, starts_on, ends_on, join_code) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        [req.user.id, body.name, body.kind, body.startsOn, body.endsOn, code],
         db,
       );
       await db.query("INSERT INTO event_members (event_id, user_id, role) VALUES ($1, $2, 'owner')", [row!.id, req.user.id]);
       return row!;
     });
-    // An existing folder may already hold photos — index them.
-    if (!created) await enqueueSync(event.id);
     reply.code(201);
     return { event: await eventDetail(await eventAccess(event.id, req.user.id), req.user.id) };
   });
@@ -361,49 +325,6 @@ export async function eventRoutes(app: FastifyInstance) {
     return { event: await eventDetail(await eventAccess(id, req.user.id), req.user.id) };
   });
 
-  /** Point the event at a different folder/account. Photos from the old folder are dropped and the new one is indexed. */
-  app.put("/api/events/:id/storage", async (req) => {
-    const id = parseId(req.params);
-    const access = await ownerAccess(id, req.user.id);
-    const body = parse(storageChoice, req.body);
-    const conn = await ownConnection(body.connectionId, req.user.id);
-    const { folder, created } = await pickFolder(conn, req.user.id, {
-      folder: body.folder,
-      createNamed: `InFrame · ${access.event.name}`,
-    });
-    // A pending event (no folder yet) has nothing to drop: albums made meanwhile carry over.
-    const replacing = Boolean(access.event.storage_folder_id) && folder.id !== access.event.storage_folder_id;
-    let dropped = 0;
-    await tx(async (db) => {
-      if (replacing) {
-        // The old folder (and its .inframe previews) stays untouched in storage.
-        dropped = (await db.query("DELETE FROM photos WHERE event_id = $1", [id])).rowCount ?? 0;
-        await db.query("DELETE FROM folders WHERE event_id = $1", [id]);
-      }
-      await db.query(
-        `UPDATE events SET storage_connection_id = $2, storage_folder_id = $3, storage_folder_name = $4,
-                storage_folder_url = $5, sync_state = 'idle', sync_error = NULL, updated_at = now()
-          WHERE id = $1`,
-        [id, conn.id, folder.id, folder.name, folder.url],
-      );
-    });
-    if (!created) await enqueueSync(id);
-    toEvent(id, "event:updated", { eventId: id });
-    return { event: await eventDetail(await eventAccess(id, req.user.id), req.user.id), removedPhotos: dropped };
-  });
-
-  app.post("/api/events/:id/sync", { config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (req) => {
-    const id = parseId(req.params);
-    const access = await hostAccess(id, req.user.id);
-    if (!access.event.storage_folder_id || !access.event.storage_connection_id) throw storagePendingError(access.isOwner);
-    const conn = await loadConnection(access.event.storage_connection_id);
-    if (conn.status === "error") throw badRequest("The storage account needs reconnecting before it can sync.");
-    await enqueueSync(id);
-    await query("UPDATE events SET sync_state = 'syncing' WHERE id = $1", [id]);
-    toEvent(id, "event:sync", { eventId: id, state: "syncing" });
-    return { ok: true };
-  });
-
   /** Re-run work for photos that failed, or (scope=all) face detection for every photo. */
   app.post("/api/events/:id/reprocess", async (req) => {
     const id = parseId(req.params);
@@ -432,11 +353,15 @@ export async function eventRoutes(app: FastifyInstance) {
     return { joinCode: code };
   });
 
-  /** Removes the event from InFrame. Files in Drive/MEGA are left untouched. */
+  /** Removes the event for everyone; its files go in the bin of the accounts that kept them. */
   app.delete("/api/events/:id", async (req) => {
     const id = parseId(req.params);
     await ownerAccess(id, req.user.id);
+    const trash = await trashOf([id]);
+    const spooled = await query<{ spool_path: string }>("SELECT spool_path FROM photos WHERE event_id = $1 AND spool_path IS NOT NULL", [id]);
     await query("DELETE FROM events WHERE id = $1", [id]);
+    await enqueueTrash(trash);
+    for (const s of spooled) await removeSpool(s.spool_path);
     toEvent(id, "event:deleted", { eventId: id });
     return { ok: true };
   });
@@ -475,7 +400,7 @@ export async function eventRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  /** Deletes the album only; its photos stay in the event (and the sub-folder stays in storage). */
+  /** Deletes the album only; its photos stay in the event (and the sub-folder stays where it is). */
   app.delete("/api/folders/:id", async (req) => {
     const folderId = parseId(req.params);
     const folder = await one<{ event_id: string }>("SELECT event_id FROM folders WHERE id = $1", [folderId]);

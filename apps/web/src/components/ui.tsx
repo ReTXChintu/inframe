@@ -589,7 +589,7 @@ export function Drawer({
     <dialog {...props} aria-labelledby={id} className={cx("shw", out && "out")} onMouseDown={(e) => e.target === props.ref.current && onClose()}>
       <div className={small ? "dlg" : "drw"}>
         <div className="row sb" style={{ padding: "16px 14px 8px 18px", flex: "none", alignItems: "flex-start" }}>
-          <h2 id={id} className="h grow" style={{ fontSize: 27, paddingTop: 6 }}>
+          <h2 id={id} className="h grow" style={{ fontSize: 27, paddingTop: 6, minWidth: 0, overflowWrap: "anywhere" }}>
             {k.title}
           </h2>
           <IconButton label="Close" icon="x" onClick={onClose} />

@@ -6,7 +6,6 @@ import { KIND_LABEL, shortDates } from "@/lib/format";
 import type { EventDetail, EventKind } from "@/lib/types";
 import { Calendar, calendarHint } from "@/components/Calendar";
 import { errorMessage, useFeedback } from "@/components/feedback";
-import { emptyStorageChoice, StoragePicker, storageReady, useStorageReturn, type StorageChoice } from "@/components/StoragePicker";
 import { Button, Ic, IconButton, KIND_ICON, useTitle } from "@/components/ui";
 
 const DRAFT_KEY = "inframe:new-event";
@@ -19,7 +18,6 @@ interface Draft {
   kind: EventKind;
   startsOn: string;
   endsOn: string;
-  storage: StorageChoice;
 }
 
 function loadDraft(): Draft {
@@ -29,17 +27,16 @@ function loadDraft(): Draft {
   } catch {
     /* ignore */
   }
-  return { name: "", kind: "trip", startsOn: "", endsOn: "", storage: emptyStorageChoice };
+  return { name: "", kind: "trip", startsOn: "", endsOn: "" };
 }
 
 export function NewEventPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { toast } = useFeedback();
-  // Google's sign-in leaves the page and comes back: the form waits in sessionStorage.
+  // What's typed survives a reload.
   const [draft, setDraft] = useState<Draft>(loadDraft);
   const [fields, setFields] = useState<Record<string, string>>({});
-  useStorageReturn();
   useTitle("New event");
 
   useEffect(() => {
@@ -50,7 +47,6 @@ export function NewEventPage() {
     }
   }, [draft]);
 
-  const later = !draft.storage.connectionId;
   const create = useMutation({
     mutationFn: () =>
       api<{ event: EventDetail }>("/api/events", {
@@ -59,7 +55,6 @@ export function NewEventPage() {
           kind: draft.kind,
           startsOn: draft.startsOn || null,
           endsOn: draft.endsOn || draft.startsOn || null,
-          storage: later ? null : { connectionId: draft.storage.connectionId, folder: draft.storage.mode === "existing" ? draft.storage.folder.trim() : null },
         },
       }),
     onSuccess: ({ event }) => {
@@ -86,7 +81,6 @@ export function NewEventPage() {
       document.getElementById("ne-name")?.focus();
       return;
     }
-    if (!later && !storageReady(draft.storage)) return toast("Paste the folder link first.", "error");
     create.mutate();
   }
 
@@ -168,15 +162,6 @@ export function NewEventPage() {
               })}
             </div>
           </div>
-          <div className="col" style={{ gap: 10 }}>
-            <span className="col" style={{ gap: 2 }}>
-              <h2 className="h" style={{ fontSize: 23 }}>
-                Where should photos be kept?
-              </h2>
-              <span className="sub">In your own account, at full size. You can pick this later, before anyone adds photos.</span>
-            </span>
-            <StoragePicker value={draft.storage} onChange={(storage) => set("storage", storage)} returnTo="/events/new" eventName={draft.name} />
-          </div>
         </div>
 
         <div className="col" style={{ gap: 10 }}>
@@ -195,7 +180,7 @@ export function NewEventPage() {
             </p>
           )}
           <Button size="tall" style={{ marginTop: 10 }} loading={create.isPending} onClick={submit}>
-            {later ? "Create it, pick storage later" : "Create event"}
+            Create event
           </Button>
         </div>
       </div>

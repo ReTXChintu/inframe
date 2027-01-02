@@ -10,7 +10,7 @@ import { startDatabase } from "./support.js";
 /*
  * What the redesigned phone app asks for: the event in chapters, new since the last visit, who added
  * how many, the recap, your photos across events, one year ago, notification choices with voices and
- * quiet hours, "You're in N new photos", and an event made without a place for its photos yet.
+ * quiet hours, "You're in N new photos", and an event made in one step.
  * Everything runs on a throwaway in-process Postgres; Firebase is a fake.
  */
 
@@ -467,42 +467,54 @@ describe("notifications", () => {
     assert.equal(to(old).length, 0, "no clock, nothing timed");
   });
 
-  test("storage nearly full: its owner hears once a month, with what still fits", async () => {
-    const riya = await user("riya");
+  test("storage nearly full, or refusing the sign-in: the super admin hears, nobody else", async () => {
+    const [riya, zoya] = [await user("riya"), await user("zoya")];
+    await pool.query("UPDATE users SET is_admin = (id = $1)", [riya.id]);
     await as(riya, "PATCH", "/api/me/notifications", { utcOffsetMinutes: 0, voice: "coach", quiet: { on: false } });
-    const conn = (await as(riya, "POST", "/api/storage/dev-memory")).json().connection;
-    const id = await event(riya, "Goa");
-    await pool.query("UPDATE events SET storage_connection_id = $2, storage_folder_id = 'f' WHERE id = $1", [id, conn.id]);
-    await photo(id, riya, "2027-01-26 10:00"); // 2,000,000 bytes
-    const { MemoryProvider } = await import("../src/storage/memory.js");
-    const proto = MemoryProvider.prototype as { space?: () => Promise<{ used: number; total: number } | null> };
-    try {
-      proto.space = async () => ({ used: 8 * 1024 ** 3, total: 10 * 1024 ** 3 });
-      assert.equal(await timed.checkStorageRoom(new Date("2027-01-26T12:00:00Z")), 0, "plenty of room");
-      proto.space = async () => ({ used: 10 * 1024 ** 3 - 200_000_000, total: 10 * 1024 ** 3 });
-      assert.equal(await timed.checkStorageRoom(new Date("2027-01-26T12:00:00Z")), 1);
-      assert.equal(await timed.checkStorageRoom(new Date("2027-01-27T12:00:00Z")), 0, "once a month");
-      assert.deepEqual(to(riya).map((s) => [s.title, s.body]), [["Your storage is nearly full", "9.8 GB of 10 GB used. That's room for about 100 more photos."]]);
-    } finally {
-      delete proto.space;
-    }
+    const id = await event(zoya, "Goa");
+    await pool.query("DELETE FROM photos");
+    await photo(id, zoya, "2027-01-26 10:00"); // 2,000,000 bytes
+    await pool.query("DELETE FROM storage_connections");
+    await pool.query(
+      `INSERT INTO storage_connections (added_by, provider, account_label, secret, position, space_used, space_total, space_checked_at)
+       VALUES ($1, 'mega', 'a@example.com', 'x', 1, $2, $3, now()), ($1, 'gdrive', 'b@example.com', 'x', 2, 0, $3, now())`,
+      [riya.id, 10 * 1024 ** 3, 10 * 1024 ** 3],
+    );
+    const at = (day: string) => new Date(`${day}T12:00:00Z`);
+    assert.equal(await timed.checkStorageRoom(at("2027-01-26")), 0, "one is full, the next has plenty of room");
+    await pool.query("UPDATE storage_connections SET space_used = $1 WHERE position = 2", [10 * 1024 ** 3 - 64 * 1024 ** 2 - 200_000_000]);
+    assert.equal(await timed.checkStorageRoom(at("2027-01-26")), 1);
+    assert.equal(await timed.checkStorageRoom(at("2027-01-27")), 0, "once a month");
+    assert.deepEqual(to(riya).map((s) => [s.title, s.body, s.data.link]), [
+      ["Your photo storage is nearly full", "19.8 GB of 20 GB used. That's room for about 100 more photos.", "inframe://app/storage"],
+    ]);
+
+    sent.length = 0;
+    await pool.query("UPDATE storage_connections SET status = 'error', updated_at = now() WHERE position = 2");
+    await pool.query("UPDATE storage_connections SET space_used = 0 WHERE position = 1");
+    assert.equal(await timed.checkStorageRoom(at("2027-01-28")), 1);
+    assert.equal(await timed.checkStorageRoom(at("2027-01-29")), 0, "once each time it happens");
+    assert.deepEqual(to(riya).map((s) => [s.title, s.body]), [["Google Drive needs you to sign in again", "InFrame can't get into b@example.com any more."]]);
+    assert.equal(to(zoya).length, 0);
+    await pool.query("DELETE FROM storage_connections");
   });
 });
 
-describe("starting without a place for photos, and connecting Drive from the phone", () => {
-  test("an event can be made first; nothing can be added until a place is picked", async () => {
+describe("making an event, and connecting Drive from the phone", () => {
+  test("an event needs no place for its photos; what an older app says about one is ignored", async () => {
     const riya = await user("riya");
     const made = await as(riya, "POST", "/api/events", { name: "Zoya turns 25", kind: "party", startsOn: "2027-02-06" });
     assert.equal(made.statusCode, 201, made.body);
     const e = made.json().event;
-    assert.equal(e.storage.pending, true);
-    assert.equal(e.can.upload, false);
-    assert.equal((await as(riya, "POST", "/api/events", { name: "X", kind: "party", storage: { connectionId: "nope" } })).statusCode, 400);
+    assert.equal(e.can.upload, e.storage.connected);
+    assert.equal((await as(riya, "POST", "/api/events", { name: "X", kind: "party", storage: { connectionId: "nope" } })).statusCode, 201);
+    assert.deepEqual((await as(riya, "GET", "/api/storage/connections")).json().connections, []);
   });
 
   test("Google's page comes back to the app for the app, and to the website for the website", async () => {
     const riya = await user("riya");
-    const start = async (body: object) => new URL((await as(riya, "POST", "/api/storage/google/start", body)).json().url).searchParams.get("state")!;
+    await pool.query("UPDATE users SET is_admin = true WHERE id = $1", [riya.id]);
+    const start = async (body: object) => new URL((await as(riya, "POST", "/api/admin/storage/google/start", body)).json().url).searchParams.get("state")!;
     const phone = await app.inject({ url: `/api/storage/google/callback?error=access_denied&state=${encodeURIComponent(await start({ app: true }))}` });
     assert.equal(phone.statusCode, 200);
     assert.match(phone.headers["content-type"] as string, /text\/html/);

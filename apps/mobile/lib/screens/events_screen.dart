@@ -11,7 +11,6 @@ import '../state/session.dart';
 import '../theme.dart';
 import '../util/format.dart';
 import '../widgets/ds/ds.dart';
-import '../widgets/storage.dart';
 import '../widgets/viewer.dart';
 import 'event_screen.dart';
 import 'join_screen.dart';
@@ -109,10 +108,6 @@ class _EventsScreenState extends State<EventsScreen> {
     }
   }
 
-  Future<void> _store(EventSummary e) async {
-    if (await openStore(context, eventId: e.id, eventName: e.name)) changes.bump();
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([_events, _invites]),
@@ -173,7 +168,6 @@ class _EventsScreenState extends State<EventsScreen> {
           event: live.first,
           onOpen: ({view}) => _open(live.first.id, view: view),
           onPhoto: (p, from) => _openPhoto(live.first, p, from),
-          onStore: () => _store(live.first),
         ),
     ];
   }
@@ -200,7 +194,7 @@ class _EventsScreenState extends State<EventsScreen> {
         : _Part('Coming up', [
             for (final (i, e) in coming.indexed)
               if (i == 0 && phase(e) == Phase.ahead)
-                _NextUp(event: e, onOpen: () => _open(e.id), onStore: () => _store(e))
+                _NextUp(event: e, onOpen: () => _open(e.id))
               else
                 _PlainRow(event: e, onOpen: () => _open(e.id)),
           ]);
@@ -241,11 +235,10 @@ class _Part extends StatelessWidget {
 
 /// The event that's on right now: its newest photos, dropped on the table.
 class _Hero extends StatelessWidget {
-  const _Hero({super.key, required this.event, required this.onOpen, required this.onPhoto, required this.onStore});
+  const _Hero({super.key, required this.event, required this.onOpen, required this.onPhoto});
   final EventSummary event;
   final void Function({String? view}) onOpen;
   final void Function(Photo photo, Rect? from) onPhoto;
-  final VoidCallback onStore;
 
   static const _spots = [Spot(12, 34, 142, 170, -9), Spot(204, 26, 142, 170, 8), Spot(88, 44, 184, 212, -2)];
 
@@ -258,7 +251,7 @@ class _Hero extends StatelessWidget {
     final empty = photos.isEmpty;
 
     final (String cta, VoidCallback run) = empty
-        ? (e.storagePending && e.isOwner ? ('Pick where photos are kept', onStore) : ('Open it', () => onOpen()))
+        ? ('Open it', () => onOpen())
         : !known
         ? ('Find my photos', () => _find(context, self))
         : e.newMine > 0
@@ -267,7 +260,7 @@ class _Hero extends StatelessWidget {
         ? ('See the ${num0(e.myCount)} of you', () => onOpen(view: 'me'))
         : ('Open the photos', () => onOpen());
     final line = empty
-        ? (e.storagePending ? (e.isOwner ? 'Pick where photos are kept, and everyone can start adding.' : 'Photos will appear once the owner picks where to keep them.') : 'No photos yet. Whoever adds the first one starts the story.')
+        ? 'No photos yet. Whoever adds the first one starts the story.'
         : e.newCount > 0
         ? '${num0(e.newCount)} new since you last looked${!known
               ? '.'
@@ -488,15 +481,14 @@ class _Invited extends StatelessWidget {
 
 /// The next event, with the days counting down.
 class _NextUp extends StatelessWidget {
-  const _NextUp({required this.event, required this.onOpen, required this.onStore});
+  const _NextUp({required this.event, required this.onOpen});
   final EventSummary event;
-  final VoidCallback onOpen, onStore;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
     final c = context.ds, e = event, w = When(e.startsOn, e.endsOn), days = w.daysToGo;
     final owner = e.faces.firstOrNull;
-    final kept = providerNames[e.provider];
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: c.a, borderRadius: BorderRadius.circular(c.rad)),
@@ -538,36 +530,6 @@ class _NextUp extends StatelessWidget {
                   ],
                 ),
               ),
-              if (e.storagePending && e.isOwner) ...[
-                const SizedBox(height: 16),
-                Press(
-                  to: .98,
-                  onTap: onStore,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 50),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(color: c.at, borderRadius: BorderRadius.circular(14)),
-                    child: Row(
-                      children: [
-                        DsIcon(Ic.folder, size: 20, color: c.a),
-                        const SizedBox(width: 9),
-                        Expanded(child: Text('Pick where photos are kept', style: c.t(14.5, w: FontWeight.w700, color: c.a, height: 1.25))),
-                        const SizedBox(width: 8),
-                        DsIcon(Ic.next, size: 18, color: c.a),
-                      ],
-                    ),
-                  ),
-                ),
-              ] else if (e.isOwner && kept != null) ...[
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    DsIcon(Ic.check, size: 18, color: c.at),
-                    const SizedBox(width: 7),
-                    Expanded(child: Text('Photos go to $kept', style: c.t(13.5, w: FontWeight.w700, color: c.at))),
-                  ],
-                ),
-              ],
             ],
           ),
           if (owner != null)

@@ -1,18 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { firstName, hourName, plural, PROVIDER_LABEL } from "@/lib/format";
+import { firstName, hourName } from "@/lib/format";
 import { LOOKS, setLook, useLook } from "@/lib/look";
 import { useFound, useNews } from "@/lib/queries";
-import type { Connection, NewsKind, NewsSettings, Voice } from "@/lib/types";
+import type { NewsKind, NewsSettings, Voice } from "@/lib/types";
 import { AndroidAppCard } from "@/components/AndroidApp";
 import { errorMessage, useFeedback } from "@/components/feedback";
 import { useRefreshFaces } from "@/components/Family";
 import type { IconName } from "@/components/icons";
 import { Scene } from "@/components/Painted";
-import { connectGoogle, GoogleNotSetUp, MegaDrawer, ProviderMark, useConnections, useStorageReturn } from "@/components/StoragePicker";
 import { Avatar, Button, Choices, cx, Drawer, ErrorNote, Ic, IconButton, LogoMark, Note, photoSrc, Pic, SwitchLine, TextField, useTitle, Waiting } from "@/components/ui";
 
 export function SettingsPage() {
@@ -20,7 +19,6 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const { hash } = useLocation();
   const [naming, setNaming] = useState(false);
-  useStorageReturn();
   useTitle("Me");
 
   const ready = Boolean(me);
@@ -54,9 +52,8 @@ export function SettingsPage() {
       <div className="g2w">
         <News />
         <div className="col" style={{ gap: 26 }}>
-          <StorageAccounts />
           <section className="card" style={{ padding: "4px 18px" }}>
-            {me.user.isAdmin && <GoTo to="/admin" icon="gear" label="Admin" sub="Face search, Google Drive and email for the whole server" />}
+            {me.user.isAdmin && <GoTo to="/admin" icon="gear" label="Admin" sub="Where photos are kept, face search and email" />}
             <GoTo to="/people" icon="me" label="Faces we look for" sub={me.self?.hasSelfie ? "Your selfie, and your family's" : "Add your selfie, and your family's"} />
             <div className="line" style={{ minHeight: 72 }}>
               <Ic n="lock" style={{ color: "var(--pk)" }} />
@@ -180,7 +177,7 @@ const KINDS: [NewsKind, string, string, IconName][] = [
   ["recap", "Your recap is ready", "The day after an event ends", "play"],
   ["year", "One year ago", "On the day, once a year", "clock"],
   ["fav", "Your favourite of the day", "At 9 pm, one you gave a heart", "heart"],
-  ["full", "Storage is nearly full", "For the accounts your events use", "cloud"],
+  ["full", "Photo storage needs you", "It is nearly full, or wants you to sign in again", "cloud"],
   ["up", "Your photos finished adding", "When the app is closed", "check"],
 ];
 const VOICES: [Voice, string, string][] = [
@@ -279,7 +276,7 @@ function News() {
         </div>
       )}
       <div className="card" style={{ padding: "4px 18px" }}>
-        {KINDS.map(([id, label, sub, icon]) => {
+        {KINDS.filter(([id]) => id !== "full" || me?.user.isAdmin).map(([id, label, sub, icon]) => {
           const on = data.kinds[id];
           return (
             <div key={id} className="line" style={{ padding: 0, gap: 8 }}>
@@ -328,144 +325,6 @@ function News() {
   );
 }
 
-// ─── Where photos are kept ───────────────────────────────────────────────
-function StorageAccounts() {
-  const qc = useQueryClient();
-  const { toast, confirm } = useFeedback();
-  const { data, error, isLoading, refetch } = useConnections();
-  const [mega, setMega] = useState<string | true | null>(null);
-  const google = () => connectGoogle("/settings").catch((err) => toast(errorMessage(err), "error"));
-  const remove = useMutation({
-    mutationFn: (c: Connection) => api(`/api/storage/connections/${c.id}`, { method: "DELETE" }),
-    onSuccess: (_, c) => {
-      for (const key of ["connections", "event", "events"]) qc.invalidateQueries({ queryKey: [key] });
-      toast(`${PROVIDER_LABEL[c.provider]} disconnected.`);
-    },
-    onError: (err) => toast(errorMessage(err), "error"),
-  });
-  const list = data?.connections ?? [];
-  const has = (p: string) => list.some((c) => c.provider === p);
-  const line = (key: string, mark: ReactNode, title: string, sub: ReactNode, end: ReactNode) => (
-    <div key={key} className="line" style={{ minHeight: 76 }}>
-      <span className="ib" style={{ background: "var(--soft)" }}>
-        {mark}
-      </span>
-      <span className="col grow" style={{ gap: 0 }}>
-        <b style={{ fontSize: 15.5 }}>{title}</b>
-        {sub}
-      </span>
-      {end}
-    </div>
-  );
-
-  return (
-    <section id="storage" className="col" style={{ gap: 12, scrollMarginTop: 90 }}>
-      <span className="col" style={{ gap: 2 }}>
-        <h2 className="h2">Where your photos are kept</h2>
-        <span className="sub">InFrame only touches the folders you pick for your events.</span>
-      </span>
-      {isLoading ? (
-        <Waiting heights={[152]} label="Loading your storage accounts" />
-      ) : !data ? (
-        <ErrorNote
-          action={
-            <Button kind="soft" size="sm" onClick={() => refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(error)}
-        </ErrorNote>
-      ) : (
-        <>
-          <div className="card" style={{ padding: "4px 18px" }}>
-            {list.map((c) => {
-              const broken = c.status === "error";
-              return line(
-                c.id,
-                <ProviderMark provider={c.provider} />,
-                PROVIDER_LABEL[c.provider],
-                <>
-                  <span className="sub el">{c.accountLabel}</span>
-                  <span className="sub num">{c.eventCount > 0 ? `Keeps ${plural(c.eventCount, "event")}` : "Nothing kept here yet"}</span>
-                  {broken && (
-                    <span style={{ color: "var(--bad)", fontWeight: 600, fontSize: 13 }} role="status">
-                      {c.lastError ?? "Needs connecting again"}
-                    </span>
-                  )}
-                </>,
-                <span className="col" style={{ gap: 0, alignItems: "flex-end" }}>
-                  {broken && c.provider !== "memory" && (
-                    <Button size="sm" onClick={() => (c.provider === "gdrive" ? google() : setMega(c.accountLabel))}>
-                      {c.provider === "gdrive" ? "Connect again" : "Sign in again"}
-                    </Button>
-                  )}
-                  <button
-                    type="button"
-                    className="lk"
-                    aria-label={`Disconnect ${PROVIDER_LABEL[c.provider]}, ${c.accountLabel}`}
-                    disabled={remove.isPending}
-                    onClick={async () => {
-                      const ok = await confirm({
-                        title: `Disconnect ${PROVIDER_LABEL[c.provider]}?`,
-                        body: c.eventCount ? `${plural(c.eventCount, "event")} will stop taking new photos until you connect it again. Photos already there stay.` : "InFrame forgets this account. Photos already there stay.",
-                        confirmLabel: "Disconnect",
-                        cancelLabel: "Keep it",
-                        danger: true,
-                      });
-                      if (ok) remove.mutate(c);
-                    }}
-                  >
-                    Disconnect
-                  </button>
-                </span>,
-              );
-            })}
-            {!has("gdrive") &&
-              line(
-                "gdrive",
-                <ProviderMark provider="gdrive" />,
-                "Google Drive",
-                <span className="sub">{data.googleEnabled ? "Not connected" : "Not set up yet"}</span>,
-                <Button size="sm" disabled={!data.googleEnabled} aria-label="Connect Google Drive" onClick={google}>
-                  Connect
-                </Button>,
-              )}
-            {!has("mega") &&
-              line(
-                "mega",
-                <ProviderMark provider="mega" />,
-                "MEGA",
-                <span className="sub">Not connected</span>,
-                <Button size="sm" aria-label="Connect MEGA" onClick={() => setMega(true)}>
-                  Connect
-                </Button>,
-              )}
-          </div>
-          {(has("gdrive") || has("mega")) && (
-            <div className="row wrap" style={{ gap: "0 18px" }}>
-              {has("gdrive") && data.googleEnabled && (
-                <button type="button" className="lk" onClick={google}>
-                  <Ic n="plus" s={16} />
-                  Another Google account
-                </button>
-              )}
-              {has("mega") && (
-                <button type="button" className="lk" onClick={() => setMega(true)}>
-                  <Ic n="plus" s={16} />
-                  Another MEGA account
-                </button>
-              )}
-            </div>
-          )}
-          {!data.googleEnabled && <GoogleNotSetUp />}
-        </>
-      )}
-      <MegaDrawer open={mega !== null} email={typeof mega === "string" ? mega : undefined} onClose={() => setMega(null)} onConnected={() => toast("MEGA connected.")} />
-    </section>
-  );
-}
-
 // ─── The way out ─────────────────────────────────────────────────────────
 function DeleteAccount() {
   const { signOut, user } = useAuth();
@@ -507,7 +366,7 @@ function DeleteAccount() {
           }}
         >
           <p style={{ fontSize: 15.5, lineHeight: 1.5 }}>
-            Your selfie, your family and your connected storage go, and so do the events you own, for everyone in them. Photo files in your Drive or MEGA stay where they are. Your sign-in stays too, for SpendLog and Trippin.
+            Your selfie and your family go, and so do the events you own with all their photos, for everyone in them. Save the ones you want first. Your sign-in stays too, for SpendLog and Trippin.
           </p>
           <TextField
             label="Type DELETE to go ahead"

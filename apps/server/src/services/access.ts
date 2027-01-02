@@ -1,5 +1,6 @@
 import { one } from "../db/pool.js";
 import { AppError, forbidden, notFound } from "../lib/errors.js";
+import { PAUSED_TEXT, type Paused } from "../storage/pool.js";
 
 export type Role = "owner" | "cohost" | "member";
 
@@ -16,13 +17,8 @@ export interface EventRow {
   guest_uploads: boolean;
   guests_see_all: boolean;
   face_search: boolean;
-  storage_connection_id: string | null;
-  storage_folder_id: string | null;
-  storage_folder_name: string | null;
-  storage_folder_url: string | null;
-  sync_state: "idle" | "syncing" | "error";
-  sync_error: string | null;
-  last_synced_at: Date | null;
+  /** How much it may hold, if it has a limit of its own. */
+  storage_max_bytes: number | string | null;
   /** Set when another app of the suite (Trippin) created and steers this event. */
   external_source: string | null;
   external_id: string | null;
@@ -50,7 +46,7 @@ export const guestLimits = (e: Pick<EventRow, "guest_max_items" | "guest_max_byt
   maxBytes: e.guest_max_bytes === null || e.guest_max_bytes === undefined ? null : Number(e.guest_max_bytes),
 });
 
-/** What this guest has added to the event so far (failed uploads don't count: they're not in storage). */
+/** What this guest has added to the event so far (failed uploads don't count). */
 export async function guestUsage(eventId: string, userId: string): Promise<{ usedItems: number; usedBytes: number }> {
   const row = await one<{ items: number; bytes: string | null }>(
     `SELECT count(*)::int AS items, COALESCE(sum(size_bytes), 0)::text AS bytes
@@ -61,6 +57,7 @@ export async function guestUsage(eventId: string, userId: string): Promise<{ use
 }
 
 export function formatBytes(n: number): string {
+  if (n >= 1024 ** 4) return `${+(n / 1024 ** 4).toFixed(n % 1024 ** 4 === 0 ? 0 : 1)} TB`;
   if (n >= 1024 ** 3) return `${+(n / 1024 ** 3).toFixed(n % 1024 ** 3 === 0 ? 0 : 1)} GB`;
   if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
   return `${Math.max(1, Math.round(n / 1024))} KB`;
@@ -130,16 +127,15 @@ export async function eventAccess(eventId: string, userId: string): Promise<Even
   };
 }
 
-/**
- * The event has no storage folder yet (Trippin-created events start that way),
- * so nothing can be added or synced until its owner picks one.
- */
-export const storagePendingError = (isOwner: boolean) =>
-  new AppError(
-    409,
-    "storage_pending",
-    isOwner ? "Connect a folder to start adding photos." : "Photos will appear once the owner connects a folder.",
-  );
+/** Nothing new can be added to any event right now: there's nowhere to keep it. */
+export const storagePausedError = (why: Paused) => new AppError(409, "storage_paused", PAUSED_TEXT[why]);
+
+/** Why the event can't take `nextBytes` more, or null when it can. */
+export function eventFullError(max: number, used: number, nextBytes: number): AppError | null {
+  if (used < max && used + nextBytes <= max) return null;
+  const detail = used >= max ? "it's full." : `${formatBytes(used)} is used, and this file would take it over.`;
+  return new AppError(409, "event_full", `This event can hold ${formatBytes(max)}; ${detail}`, { maxBytes: max, usedBytes: used });
+}
 
 export async function hostAccess(eventId: string, userId: string) {
   const access = await eventAccess(eventId, userId);

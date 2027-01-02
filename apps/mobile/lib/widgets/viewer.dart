@@ -202,14 +202,9 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
     widget.shown.update?.call(p);
   }
 
-  String? get _where => switch (widget.shown.event) {
-    null => null,
-    final e => e.isOwner ? 'your ${providerName(e.storageProvider)}' : "${e.ownerFirst}'s storage",
-  };
-
   Future<void> _delete() async {
     final p = _full;
-    final gone = await deletePhotos(context, [p], eventName: widget.shown.event?.name ?? p.eventName, storage: _where);
+    final gone = await deletePhotos(context, [p], eventName: widget.shown.event?.name ?? p.eventName);
     if (gone.isEmpty || !mounted) return;
     if (widget.shown.remove != null) {
       widget.shown.remove!(gone);
@@ -471,12 +466,6 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
 
 /// Bumped when a photo became an event's cover, so pages showing it look again.
 final coverChanged = ValueNotifier<int>(0);
-
-String providerName(String? provider) => switch (provider) {
-  'gdrive' => 'Google Drive',
-  'mega' => 'MEGA',
-  _ => 'storage',
-};
 
 /// The biggest box of this shape that fits in [stage].
 Rect fitted(double aspect, Rect stage) {

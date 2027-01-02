@@ -85,7 +85,7 @@ export function usePhotoActions() {
   async function confirmDelete(ids: string[], onDone?: () => void) {
     const ok = await confirm({
       title: ids.length === 1 ? "Delete this for everyone?" : `Delete ${plural(ids.length, "file")} for everyone?`,
-      body: `${ids.length === 1 ? "It goes" : "They go"} from the event for everyone in it. The full-size ${ids.length === 1 ? "file moves" : "files move"} to the trash of the Drive or MEGA folder.`,
+      body: `${ids.length === 1 ? "It goes" : "They go"} from the event for everyone in it. The full-size ${ids.length === 1 ? "file goes" : "files go"} too.`,
       confirmLabel: "Delete",
       cancelLabel: "Keep",
       danger: true,

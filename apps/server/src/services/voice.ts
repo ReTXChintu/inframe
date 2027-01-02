@@ -16,7 +16,7 @@ export const NOTICE_KINDS = [
   "recap", // the recap is ready, the day after an event ends
   "year", // on this day, a year (or more) ago
   "fav", // one photo you gave a heart today
-  "full", // your storage is nearly full
+  "full", // (super admin) the photo storage is nearly full, or an account needs signing in again
   "up", // your own photos finished adding
 ] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
@@ -61,6 +61,8 @@ export interface NoticeFacts {
   size?: string;
   /** About how many more photos fit; null when unknown. */
   room?: number | null;
+  /** The storage account that needs signing in again, when that is what it is about. */
+  account?: string | null;
 }
 
 type Words = [title: string, body: string];
@@ -153,7 +155,14 @@ const WORDS: Record<NoticeKind, (f: Required<NoticeFacts>) => Record<RealVoice, 
     hinglish: ["Aaj ki sabse pyaari photo", "Dil tumne diya tha, humne yaad dilaya."],
     coach: ["Your favourite of the day", `From ${event}. Only you can see your favourites.`],
   }),
-  full: ({ store, used, size, room }) => {
+  full: ({ store, used, size, room, account }) => {
+    if (account) {
+      return {
+        cheeky: [`${store} locked us out`, `Sign in to ${account} again and we're friends.`],
+        hinglish: [`${store} ne darwaza band kar diya`, `${account} mein phir se sign in kar do.`],
+        coach: [`${store} needs you to sign in again`, `InFrame can't get into ${account} any more.`],
+      };
+    }
     const fits = room === null || room <= 0 ? "" : `room for about ${num(room)} more ${room === 1 ? "photo" : "photos"}`;
     return {
       cheeky: [`Your ${store} is getting snug`, fits ? `It has ${fits}.` : `${used} of ${size} used.`],
@@ -183,6 +192,7 @@ export function words(kind: NoticeKind, voice: Voice, facts: NoticeFacts): { tit
     used: "",
     size: "",
     room: null,
+    account: null,
     ...facts,
   });
   const [title, body] = all[voice === "mix" ? MIX[kind] : voice];

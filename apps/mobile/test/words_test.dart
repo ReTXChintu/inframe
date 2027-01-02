@@ -98,6 +98,7 @@ void main() {
 
   test("Google's page coming back", () {
     expect(storageReturnFromLink(Uri.parse('inframe://app/storage?storage=connected')), 'connected');
+    expect(storageReturnFromLink(Uri.parse('inframe://app/storage')), '');
     expect(storageReturnFromLink(Uri.parse('inframe://app/events/e-1')), isNull);
     expect(storageReturnFromLink(Uri.parse('https://evil.example/storage?storage=connected')), isNull);
   });

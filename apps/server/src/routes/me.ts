@@ -12,6 +12,8 @@ import { modelSettings } from "../services/settings.js";
 import { serializeUser } from "./auth.js";
 import { parseId, PERSON_COLUMNS, personName, serializePerson, type PersonRow } from "./shared.js";
 import { saveNoticePrefs } from "../services/notice-prefs.js";
+import { enqueueTrash } from "../jobs/queue.js";
+import { trashOf } from "../storage/pool.js";
 import { registerDevice, unregisterDevice } from "../services/push.js";
 
 const MAX_FAMILY = 12;
@@ -66,9 +68,12 @@ export async function meRoutes(app: FastifyInstance) {
     if (body.confirm !== "DELETE" && body.confirm.toLowerCase() !== req.user.email.toLowerCase()) {
       throw new AppError(400, "confirmation", "Type DELETE to confirm.", { fields: { confirm: "Type DELETE to confirm." } });
     }
-    // Cascades to sessions, people (with selfies), connections and owned events.
-    // Files in Drive/MEGA are left where they are.
+    // Cascades to sessions, people (with selfies) and owned events, whose files go in the bin.
+    // Photos added to other people's events stay there.
+    const events = await query<{ id: string }>("SELECT id FROM events WHERE owner_id = $1", [req.user.id]);
+    const trash = await trashOf(events.map((e) => e.id));
     await query("DELETE FROM users WHERE id = $1", [req.user.id]);
+    await enqueueTrash(trash);
     reply.clearCookie(REFRESH_COOKIE, { path: "/api/auth" });
     // The shared identity server account stays (SpendLog and Trippin use it too); signing in again starts a fresh InFrame account.
     return { ok: true };

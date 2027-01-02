@@ -24,7 +24,7 @@ const noticeKinds = [
   ('recap', 'Your recap is ready', 'The day after an event ends', Ic.play),
   ('year', 'One year ago', 'On the day, once a year', Ic.clock),
   ('fav', 'Your favourite of the day', 'At 9 pm, one you gave a heart', Ic.heart),
-  ('full', 'Storage is nearly full', 'For the accounts your events use', Ic.cloud),
+  ('full', 'Photo storage needs you', 'It is nearly full, or wants you to sign in again', Ic.cloud),
   ('up', 'Your photos finished adding', 'When the app is closed', Ic.check),
 ];
 

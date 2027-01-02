@@ -8,7 +8,7 @@ import { makeTile, mimeFor } from "../lib/images.js";
 import { cacheGet, cacheSet, mediaKey } from "../lib/media-cache.js";
 import { verifyMedia } from "../lib/media-urls.js";
 import { enqueueIngest } from "../jobs/queue.js";
-import { eventStorage, StorageError } from "../storage/index.js";
+import { photoStorage, StorageError } from "../storage/index.js";
 import type { ByteRange } from "../storage/types.js";
 
 /*
@@ -68,6 +68,7 @@ interface MediaPhoto {
   mime_type: string | null;
   media_type: "image" | "video";
   size_bytes: number | null;
+  storage_connection_id: string | null;
   storage_file_id: string | null;
   thumb_file_id: string | null;
   preview_file_id: string | null;
@@ -96,7 +97,7 @@ export async function mediaRoutes(app: FastifyInstance) {
     if (!photo || photo.status !== "ready") throw notFound("Photo");
 
     if (variant === "original") {
-      const { provider } = await eventStorage(photo.event_id);
+      const { provider } = await photoStorage(photo);
       const total = photo.size_bytes;
       // Videos need byte ranges for seeking (and iOS/Android players insist on them).
       const range = parseRange(req.headers.range, total);
@@ -133,7 +134,7 @@ export async function mediaRoutes(app: FastifyInstance) {
     try {
       let bytes = variant === "tile" ? cacheGet(mediaKey(id, "preview")) : undefined;
       if (!bytes) {
-        const { provider } = await eventStorage(photo.event_id);
+        const { provider } = await photoStorage(photo);
         bytes = await provider.download(fileId);
       }
       if (variant === "tile") bytes = await makeTile(bytes);
@@ -187,12 +188,12 @@ export async function mediaRoutes(app: FastifyInstance) {
 
     // Append sequentially in the background so each storage stream opens only when needed.
     (async () => {
-      const storages = new Map<string, Awaited<ReturnType<typeof eventStorage>> | null>();
+      const storages = new Map<string, Awaited<ReturnType<typeof photoStorage>>>();
       for (const p of photos) {
         try {
-          if (!storages.has(p.event_id)) storages.set(p.event_id, await eventStorage(p.event_id).catch(() => null));
-          const storage = storages.get(p.event_id);
-          if (!storage || !p.storage_file_id) continue;
+          if (!p.storage_file_id || !p.storage_connection_id) continue;
+          const storage = storages.get(p.storage_connection_id) ?? (await photoStorage(p));
+          storages.set(p.storage_connection_id, storage);
           const { stream } = await storage.provider.openStream(p.storage_file_id);
           const folder = single ? "" : `${p.event_name.replace(/[\\/:*?"<>|]/g, "_")}/`;
           archive.append(stream, { name: uniqueName(p.original_name, folder) });

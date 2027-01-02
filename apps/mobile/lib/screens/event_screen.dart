@@ -151,20 +151,8 @@ class _EventScreenState extends State<EventScreen> {
 
   void _add() {
     final e = _book.event!;
-    if (e.storagePending || !e.storageConnected) {
-      _store();
-      return;
-    }
+    if (!e.storageConnected) return say(context, 'New photos are paused. ${pausedLine(e.storagePaused)}');
     goUp(context, AddPhotosScreen(eventId: e.id, folderId: _book.view.folderId, fromEvent: true));
-  }
-
-  Future<void> _store() async {
-    final e = _book.event!;
-    if (!e.isOwner) {
-      say(context, e.storagePending ? '${e.ownerFirst} still has to pick where photos are kept' : "New photos are paused until ${e.ownerFirst} connects the storage again");
-      return;
-    }
-    if (await openStore(context, eventId: e.id, eventName: e.name, event: e)) changes.bump();
   }
 
   void _recap() {
@@ -234,7 +222,7 @@ class _EventScreenState extends State<EventScreen> {
     if (!e.isHost && picked.any((p) => p.uploaderId != _me)) {
       return say(context, 'You can delete photos you added. ${e.ownerFirst} can delete any of them');
     }
-    final gone = await deletePhotos(context, picked, eventName: e.name, storage: e.isOwner ? 'your ${providerName(e.storageProvider)}' : "${e.ownerFirst}'s storage");
+    final gone = await deletePhotos(context, picked, eventName: e.name);
     if (gone.isEmpty) return;
     _choosing.stop();
     _book.remove(gone);
@@ -494,13 +482,12 @@ class _EventScreenState extends State<EventScreen> {
               ),
             ),
           ],
-          if (!e.storagePending && !e.storageConnected && (e.isHost || e.canUpload)) ...[
+          if (!e.storageConnected) ...[
             const SizedBox(height: 14),
             Note(
               lead: const DsIcon(Ic.cloud),
               bold: 'New photos are paused.',
-              text: e.isOwner ? '${providerNames[e.storageProvider] ?? 'Your storage'} is disconnected. Tap to connect it again.' : "${e.ownerFirst}'s storage is disconnected.",
-              onTap: e.isOwner ? _store : null,
+              text: pausedLine(e.storagePaused),
             ),
           ],
           if (reading > 0) ...[const SizedBox(height: 14), Note(lead: LiveDot(color: c.pk), text: 'Looking for faces in ${plural(reading, 'new photo')}.')],
@@ -642,18 +629,10 @@ class _EventScreenState extends State<EventScreen> {
   // ─── Nothing in it yet ───────────────────────────────────────────────────
 
   Widget _emptyPage(BuildContext context, EventDetail e) {
-    final c = context.ds, w = _book.when, dates = shortDates(e.startsOn, e.endsOn), storeOk = !e.storagePending && e.storageConnected;
-    final where = providerNames[e.storageProvider] ?? 'your storage';
+    final c = context.ds, w = _book.when, dates = shortDates(e.startsOn, e.endsOn);
     final steps = <(String, String, bool, VoidCallback)>[
-      if (e.isOwner)
-        (
-          storeOk ? 'Photos go to $where' : 'Pick where photos are kept',
-          storeOk ? 'In the folder ${e.storageFolderName ?? 'InFrame · ${e.name}'}' : 'Your own Google Drive or MEGA. Nobody can add photos until you do.',
-          storeOk,
-          _store,
-        ),
       if (e.isHost) ('Invite people', (e.count('members') ?? 1) > 1 ? '${num0(e.count('members')!)} are here. Share a code, a link or a QR.' : 'Share a code, a link or a QR they can scan.', (e.count('members') ?? 1) > 1, () => showShareSheet(context, e)),
-      if (e.canUpload || e.isHost) ('Add the first photo', storeOk ? 'It lands here for everyone.' : (e.isOwner ? 'Ready once you pick a place.' : 'Ready once ${e.ownerFirst} picks a place.'), false, _add),
+      if (e.canUpload || e.isHost) ('Add the first photo', e.storageConnected ? 'It lands here for everyone.' : 'New photos are paused. ${pausedLine(e.storagePaused)}', false, _add),
     ];
     final next = steps.indexWhere((s) => !s.$3);
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -721,8 +700,8 @@ class _EventScreenState extends State<EventScreen> {
                               onTap: run,
                             ),
                         ] else ...[
-                          Heading('No photos yet', size: 23, sub: storeOk ? 'Whoever adds the first one starts the story.' : 'Photos will appear once ${e.ownerFirst} picks where to keep them.'),
-                          if (e.canUpload && storeOk) ...[const SizedBox(height: 16), Btn('Add the first photo', icon: Ic.plus, onTap: _add)],
+                          Heading('No photos yet', size: 23, sub: 'Whoever adds the first one starts the story.'),
+                          if (e.canUpload) ...[const SizedBox(height: 16), Btn('Add the first photo', icon: Ic.plus, onTap: _add)],
                         ],
                         if (e.external case final link? when link.isTrippin && link.linked) ...[const SizedBox(height: 10), Align(alignment: Alignment.centerLeft, child: TrippinChip(link))],
                         if ((e.count('processing') ?? 0) > 0) ...[const SizedBox(height: 14), Note(lead: LiveDot(color: c.pk), text: '${plural(e.count('processing')!, 'photo')} on the way.')],

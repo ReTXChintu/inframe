@@ -1,38 +1,105 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { config } from "../config.js";
-import { googleSettings } from "../services/settings.js";
-import { requireUser } from "../auth/guard.js";
+import { requireAdmin, requireUser } from "../auth/guard.js";
 import { signState, verifyState } from "../auth/tokens.js";
+import { config } from "../config.js";
 import { one, query } from "../db/pool.js";
+import { storeWaiting } from "../jobs/waiting.js";
 import { encryptJson } from "../lib/crypto.js";
-import { AppError, badRequest, forbidden, notFound, parse } from "../lib/errors.js";
+import { AppError, badRequest, notFound, parse } from "../lib/errors.js";
+import { googleSettings } from "../services/settings.js";
 import { GOOGLE_SCOPES, GoogleDriveProvider, oauthClient } from "../storage/gdrive.js";
-import { forgetMegaSession, verifyMegaLogin } from "../storage/mega.js";
-import { loadConnection, providerFor, StorageError, type ConnectionRow } from "../storage/index.js";
+import { StorageError } from "../storage/index.js";
+import { verifyMegaLogin } from "../storage/mega.js";
+import {
+  defaultEventBytes,
+  isFull,
+  poolAccounts,
+  poolPaused,
+  refreshSpace,
+  removeAccount,
+  reorder,
+  roomIn,
+  saveAccount,
+  sizeOf,
+  type PoolAccount,
+} from "../storage/pool.js";
 import { email, parseId } from "./shared.js";
 
-export function serializeConnection(c: ConnectionRow & { created_at: Date; event_count?: number }) {
+/*
+ * Where everyone's photos are kept: the super admin's list of Google Drive and MEGA accounts
+ * (storage/pool.ts). Nobody else sees the accounts, or chooses between them.
+ */
+
+const finite = (n: number) => (Number.isFinite(n) ? n : null);
+
+function serializeAccount(a: PoolAccount, filling: string | undefined) {
+  const full = isFull(a);
   return {
-    id: c.id,
-    provider: c.provider,
-    accountLabel: c.account_label,
-    status: c.status,
-    lastError: c.last_error,
-    createdAt: c.created_at,
-    eventCount: c.event_count ?? 0,
+    id: a.id,
+    provider: a.provider,
+    label: a.account_label,
+    /** new photos go here now | next in line | no room | needs signing in again */
+    state: a.status === "error" ? "broken" : full ? "full" : a.id === filling ? "filling" : "waiting",
+    error: a.last_error,
+    /** It holds (or held) photos, so its place in the order is fixed. */
+    locked: a.used_at !== null,
+    photos: a.kept_photos,
+    /** What InFrame keeps in it, in bytes. */
+    keptBytes: Number(a.kept_bytes),
+    maxBytes: a.max_bytes === null ? null : Number(a.max_bytes),
+    /** What the account says about itself; null = no limit, or it doesn't say. */
+    usedBytes: a.space_used === null ? null : Number(a.space_used),
+    totalBytes: a.space_total === null ? null : Number(a.space_total),
+    /** How much more fits, and the most it can hold for InFrame. null = no limit known. */
+    roomBytes: finite(roomIn(a)),
+    sizeBytes: finite(sizeOf(a)),
+    checkedAt: a.space_checked_at,
   };
 }
 
-/** A connection the caller owns, or 404. */
-export async function ownConnection(connectionId: string, userId: string) {
-  const conn = await loadConnection(connectionId);
-  if (conn.user_id !== userId) throw notFound("Storage connection");
-  return conn;
+async function overview() {
+  const accounts = await poolAccounts();
+  const filling = accounts.find((a) => a.status === "ok" && !isFull(a))?.id;
+  const events = await query<{ id: string; name: string; owner: string; photos: number; bytes: string; max: string | null }>(
+    `SELECT e.id, e.name, u.name AS owner, COALESCE(p.n, 0)::int AS photos, COALESCE(p.bytes, 0)::text AS bytes, e.storage_max_bytes::text AS max
+       FROM events e JOIN users u ON u.id = e.owner_id
+       LEFT JOIN (SELECT event_id, count(*) AS n, sum(size_bytes) AS bytes FROM photos WHERE status <> 'failed' GROUP BY 1) p ON p.event_id = e.id
+      ORDER BY COALESCE(p.bytes, 0) DESC, e.created_at DESC LIMIT 200`,
+  );
+  const waiting = await one<{ n: number }>(
+    "SELECT count(*)::int AS n FROM photos WHERE status = 'failed' AND storage_file_id IS NULL AND spool_path IS NOT NULL",
+  );
+  return {
+    accounts: accounts.map((a) => serializeAccount(a, filling)),
+    /** Why nothing new can be added right now, or null. */
+    paused: await poolPaused(),
+    /** Photos kept on the server until there's room. */
+    waitingPhotos: waiting?.n ?? 0,
+    googleEnabled: googleSettings().enabled,
+    devMemoryStorage: config.devMemoryStorage,
+    eventMaxBytes: defaultEventBytes(),
+    events: events.map((e) => ({
+      id: e.id,
+      name: e.name,
+      owner: e.owner,
+      photos: e.photos,
+      bytes: Number(e.bytes),
+      /** Its own limit; null = the usual one. */
+      maxBytes: e.max === null ? null : Number(e.max),
+    })),
+  };
+}
+
+/** A new or renewed account: see how full it is, and let waiting photos in. */
+async function settleIn(id: string) {
+  const account = (await poolAccounts()).find((a) => a.id === id);
+  if (account) await refreshSpace(account).catch(() => {}); // it says so in the list
+  await storeWaiting();
 }
 
 /** Turn provider failures into 400s with the provider's own explanation. */
-export function storageFailure(err: unknown): never {
+function storageFailure(err: unknown): never {
   if (err instanceof StorageError) throw new AppError(400, "storage", err.message);
   throw err;
 }
@@ -47,7 +114,7 @@ const APP_RETURN = "inframe://app/storage";
 function appReturnPage(status: string) {
   const link = `${APP_RETURN}?storage=${encodeURIComponent(status)}`;
   const [title, line] = status === "connected"
-    ? ["Google Drive is connected", "Your event photos will be kept there, at full size."]
+    ? ["Google Drive is connected", "It's in your list now, and InFrame can keep photos there."]
     : status === "cancelled"
       ? ["Nothing was connected", "You can try again from InFrame whenever you like."]
       : ["That didn't work", "Google Drive wasn't connected. Go back to InFrame and try again."];
@@ -59,42 +126,31 @@ function appReturnPage(status: string) {
 
 /** Safe in-app path to send the browser back to after OAuth. */
 const safeReturn = (value: unknown) =>
-  typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : "/settings";
+  typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : "/admin";
+
+const GB = 1024 ** 3;
+const limit = z.number().int().min(GB, "At least 1 GB.").max(1024 ** 5, "At most 1,024 TB.");
 
 export async function storageRoutes(app: FastifyInstance) {
   // Google redirects the browser here, so it can't carry our bearer token —
   // the signed `state` says who started the flow.
   app.get("/api/storage/google/callback", async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
-    const state = q.state ? await verifyState<{ uid: string; ret: string; app?: boolean }>(q.state) : null;
+    const state = q.state ? await verifyState<{ uid: string; ret: string; app?: boolean; typ?: string }>(q.state) : null;
     const back = (status: string) => state?.app
       ? reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store").send(appReturnPage(status))
       : reply.redirect(`${config.appUrl}${safeReturn(state?.ret)}${safeReturn(state?.ret).includes("?") ? "&" : "?"}storage=${status}`);
-    if (!state) return reply.redirect(`${config.appUrl}/settings?storage=expired`);
+    if (state?.typ !== "drive") return reply.redirect(`${config.appUrl}/admin?storage=expired`);
     if (q.error || !q.code) return back("cancelled");
 
     try {
-      const client = oauthClient();
-      const { tokens } = await client.getToken(q.code);
+      // Still an admin? The link may have been lying around.
+      if (!(await one("SELECT 1 FROM users WHERE id = $1 AND is_admin", [state.uid]))) return back("failed");
+      const { tokens } = await oauthClient().getToken(q.code);
       if (!tokens.refresh_token) return back("no-refresh-token");
       const accountEmail = await new GoogleDriveProvider(tokens.refresh_token).accountEmail();
-      const secret = encryptJson({ refreshToken: tokens.refresh_token });
-      // Reconnecting the same Google account refreshes its token instead of adding a duplicate.
-      const existing = await one<{ id: string }>(
-        "SELECT id FROM storage_connections WHERE user_id = $1 AND provider = 'gdrive' AND account_label = $2",
-        [state.uid, accountEmail],
-      );
-      if (existing) {
-        await query(
-          "UPDATE storage_connections SET secret = $2, status = 'ok', last_error = NULL, updated_at = now() WHERE id = $1",
-          [existing.id, secret],
-        );
-      } else {
-        await query(
-          "INSERT INTO storage_connections (user_id, provider, account_label, secret) VALUES ($1, 'gdrive', $2, $3)",
-          [state.uid, accountEmail, secret],
-        );
-      }
+      const { id } = await saveAccount("gdrive", accountEmail, encryptJson({ refreshToken: tokens.refresh_token }), state.uid);
+      await settleIn(id);
       return back("connected");
     } catch (err) {
       req.log.warn({ err }, "google oauth callback failed");
@@ -102,115 +158,91 @@ export async function storageRoutes(app: FastifyInstance) {
     }
   });
 
-  app.register(async (authed) => {
-    authed.addHook("preHandler", requireUser);
+  /** Phone apps from before the shared list still ask for "your accounts" when making an event: there are none. */
+  app.get("/api/storage/connections", { preHandler: requireUser }, async () => ({ connections: [], googleEnabled: false, devMemoryStorage: false }));
 
-    authed.get("/api/storage/connections", async (req) => {
-      const rows = await query<ConnectionRow & { created_at: Date; event_count: number }>(
-        `SELECT c.*, (SELECT count(*)::int FROM events e WHERE e.storage_connection_id = c.id) AS event_count
-           FROM storage_connections c WHERE c.user_id = $1 ORDER BY c.created_at`,
-        [req.user.id],
-      );
-      return {
-        connections: rows.map(serializeConnection),
-        googleEnabled: googleSettings().enabled,
-        devMemoryStorage: config.devMemoryStorage,
-      };
-    });
+  app.register(async (admin) => {
+    admin.addHook("preHandler", requireAdmin);
 
-    /** Development only (DEV_MEMORY_STORAGE=true): a throwaway in-memory storage account. */
-    authed.post("/api/storage/dev-memory", async (req, reply) => {
-      if (!config.devMemoryStorage) throw notFound("Route");
-      const existing = await one("SELECT * FROM storage_connections WHERE user_id = $1 AND provider = 'memory'", [req.user.id]);
-      if (existing) return { connection: serializeConnection(existing) };
-      const conn = await one(
-        `INSERT INTO storage_connections (user_id, provider, account_label, secret)
-         VALUES ($1, 'memory', 'Dev memory storage (lost on restart)', $2) RETURNING *`,
-        [req.user.id, encryptJson({})],
-      );
-      reply.code(201);
-      return { connection: serializeConnection(conn) };
-    });
+    admin.get("/api/admin/storage", async () => overview());
 
-    authed.post("/api/storage/google/start", async (req) => {
+    admin.post("/api/admin/storage/google/start", async (req) => {
       const body = parse(z.object({ returnTo: z.string().max(300).optional(), /** The phone app: come back to it, not to the website. */ app: z.boolean().optional() }), req.body ?? {});
-      if (!googleSettings().enabled) throw badRequest("Google Drive isn't set up yet. The admin can add it in Admin → Settings.");
-      const state = await signState({ uid: req.user.id, ret: safeReturn(body.returnTo), ...(body.app ? { app: true } : {}) });
+      if (!googleSettings().enabled) throw badRequest("Google Drive isn't set up yet. Add its client ID and secret in Admin on the website first.");
+      const state = await signState({ typ: "drive", uid: req.user.id, ret: safeReturn(body.returnTo), ...(body.app ? { app: true } : {}) });
       const url = oauthClient().generateAuthUrl({
         access_type: "offline",
-        // Always ask, so Google always returns a refresh token.
-        prompt: "consent",
+        // Always ask, so Google always returns a refresh token; and which account, as there can be several.
+        prompt: "select_account consent",
         scope: GOOGLE_SCOPES,
         state,
       });
       return { url };
     });
 
-    authed.post("/api/storage/mega", { config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (req, reply) => {
-      const body = parse(z.object({ email, password: z.string().min(1, "Enter your MEGA password.").max(200) }), req.body);
+    admin.post("/api/admin/storage/mega", { config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (req, reply) => {
+      const body = parse(z.object({ email, password: z.string().min(1, "Enter the MEGA password.").max(200) }), req.body);
       try {
         await verifyMegaLogin(body);
       } catch (err) {
         storageFailure(err);
       }
-      const secret = encryptJson({ email: body.email, password: body.password });
-      const existing = await one<{ id: string }>(
-        "SELECT id FROM storage_connections WHERE user_id = $1 AND provider = 'mega' AND account_label = $2",
-        [req.user.id, body.email],
-      );
-      let id: string;
-      if (existing) {
-        id = existing.id;
-        forgetMegaSession(id);
-        await query(
-          "UPDATE storage_connections SET secret = $2, status = 'ok', last_error = NULL, updated_at = now() WHERE id = $1",
-          [id, secret],
-        );
-      } else {
-        id = (await one<{ id: string }>(
-          "INSERT INTO storage_connections (user_id, provider, account_label, secret) VALUES ($1, 'mega', $2, $3) RETURNING id",
-          [req.user.id, body.email, secret],
-        ))!.id;
-        reply.code(201);
-      }
-      const conn = await one("SELECT * FROM storage_connections WHERE id = $1", [id]);
-      return { connection: serializeConnection(conn) };
+      const { id, added } = await saveAccount("mega", body.email, encryptJson({ email: body.email, password: body.password }), req.user.id);
+      await settleIn(id);
+      if (added) reply.code(201);
+      return { id, ...(await overview()) };
     });
 
-    authed.delete("/api/storage/connections/:id", async (req) => {
-      const conn = await ownConnection(parseId(req.params), req.user.id);
-      if (conn.provider === "mega") forgetMegaSession(conn.id);
-      // Events using it keep their photos in InFrame but stop syncing/accepting uploads.
-      await query("DELETE FROM storage_connections WHERE id = $1", [conn.id]);
-      return { ok: true };
+    /** Development only (DEV_MEMORY_STORAGE=true): a throwaway in-memory account. */
+    admin.post("/api/admin/storage/dev-memory", async (req, reply) => {
+      if (!config.devMemoryStorage) throw notFound("Route");
+      const { id, added } = await saveAccount("memory", "Dev memory storage (lost on restart)", encryptJson({}), req.user.id);
+      if (added) reply.code(201);
+      return { id, ...(await overview()) };
     });
 
-    /** Check a pasted folder link before it's saved on an event. */
-    authed.post("/api/storage/connections/:id/resolve", async (req) => {
-      const conn = await ownConnection(parseId(req.params), req.user.id);
-      const body = parse(z.object({ folder: z.string().trim().min(1, "Paste a folder link.").max(500) }), req.body);
+    /** The order they fill up in: every account's id, first to fill first. */
+    admin.put("/api/admin/storage/order", async (req) => {
+      const { ids } = parse(z.object({ ids: z.array(z.string().uuid()).max(500) }), req.body);
+      await reorder(ids);
+      return overview();
+    });
+
+    /** The most InFrame may keep in an account (null = as much as fits). */
+    admin.patch("/api/admin/storage/accounts/:id", async (req) => {
+      const id = parseId(req.params);
+      const { maxBytes } = parse(z.object({ maxBytes: limit.nullable() }), req.body);
+      const row = await one("UPDATE storage_connections SET max_bytes = $2 WHERE id = $1 AND position IS NOT NULL RETURNING 1", [id, maxBytes]);
+      if (!row) throw notFound("Storage account");
+      await storeWaiting();
+      return overview();
+    });
+
+    /** Sign in to it now and see how full it is. */
+    admin.post("/api/admin/storage/accounts/:id/check", { config: { rateLimit: { max: 12, timeWindow: "1 minute" } } }, async (req) => {
+      const id = parseId(req.params);
+      const account = (await poolAccounts()).find((a) => a.id === id);
+      if (!account) throw notFound("Storage account");
       try {
-        return { folder: await providerFor(conn).resolveFolder(body.folder) };
+        await refreshSpace(account);
       } catch (err) {
         storageFailure(err);
       }
+      await storeWaiting();
+      return overview();
+    });
+
+    admin.delete("/api/admin/storage/accounts/:id", async (req) => {
+      await removeAccount(parseId(req.params));
+      return overview();
+    });
+
+    /** How much one event may hold (null = the usual limit, "storage.eventMaxBytes" in the settings). */
+    admin.patch("/api/admin/storage/events/:id", async (req) => {
+      const id = parseId(req.params);
+      const { maxBytes } = parse(z.object({ maxBytes: limit.nullable() }), req.body);
+      if (!(await one("UPDATE events SET storage_max_bytes = $2 WHERE id = $1 RETURNING 1", [id, maxBytes]))) throw notFound("Event");
+      return overview();
     });
   });
-}
-
-/** Resolve or create the folder an event will use. Shared by create + change-storage. */
-export async function pickFolder(
-  conn: ConnectionRow,
-  userId: string,
-  choice: { folder?: string | null; createNamed?: string | null },
-) {
-  if (conn.user_id !== userId) throw forbidden("Use one of your own storage connections.");
-  if (conn.status === "error") throw badRequest("That storage connection needs to be reconnected first.");
-  const provider = providerFor(conn);
-  try {
-    if (choice.folder) return { folder: await provider.resolveFolder(choice.folder), created: false };
-    return { folder: await provider.createFolder(choice.createNamed || "InFrame"), created: true };
-  } catch (err) {
-    storageFailure(err);
-  }
 }

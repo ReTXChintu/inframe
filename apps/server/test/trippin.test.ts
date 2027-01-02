@@ -200,7 +200,7 @@ describe("suite signature", () => {
 });
 
 describe("trip.linked", () => {
-  test("creates a trip event waiting for storage, with just-in-time accounts and mapped roles", async () => {
+  test("creates a trip event, with just-in-time accounts and mapped roles", async () => {
     const res = await deliver("trip.linked", trip(), { id: "link-1" });
     assert.equal(res.statusCode, 200);
     const { remoteId, url } = res.json();
@@ -217,8 +217,6 @@ describe("trip.linked", () => {
     assert.equal(e.external_id, "trip-1");
     assert.equal(e.external_url, "https://trippin.test/trips/trip-1");
     assert.equal(e.external_linked, true);
-    assert.equal(e.storage_connection_id, null);
-    assert.equal(e.storage_folder_id, null);
     assert.match(e.join_code, /^[A-Z0-9]{8}$/);
     assert.equal(e.join_enabled, false, "the people come from the trip: the code starts off");
 
@@ -246,32 +244,30 @@ describe("trip.linked", () => {
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM integration_events WHERE id = 'link-1'")).rows[0].n, 1);
   });
 
-  test("the app shows the event as planned in Trippin and waiting for a folder", async () => {
+  test("the app shows the event as planned in Trippin, and that nothing can be added yet", async () => {
     const res = await as(olivia.sub, "GET", `/api/events/${eventId}`);
     assert.equal(res.statusCode, 200);
     const event = res.json().event;
     assert.deepEqual(event.external, { source: "trippin", url: "https://trippin.test/trips/trip-1", linked: true });
-    assert.equal(event.storage.pending, true);
+    assert.equal(event.storage.paused, "setup");
     assert.equal(event.storage.connected, false);
     assert.equal(event.can.upload, false);
     assert.equal(event.isOwner, true);
 
     const list = await as(vic.sub, "GET", "/api/events");
     const item = list.json().events.find((x: { id: string }) => x.id === eventId);
-    assert.equal(item.storagePending, true);
     assert.equal(item.external.linked, true);
     assert.equal(item.role, "member");
   });
 
-  test("uploads are refused politely while storage is pending", async () => {
+  test("uploads are refused politely while InFrame has nowhere to keep them", async () => {
     const owner = await upload(olivia.sub, eventId);
     assert.equal(owner.statusCode, 409);
-    assert.equal(owner.json().code, "storage_pending");
-    assert.equal(owner.json().message, "Connect a folder to start adding photos.");
+    assert.equal(owner.json().code, "storage_paused");
+    assert.match(owner.json().message, /still has to connect a place to keep them/);
 
     const member = await upload(vic.sub, eventId);
     assert.equal(member.statusCode, 409);
-    assert.equal(member.json().message, "Photos will appear once the owner connects a folder.");
 
     // A background-upload ticket is only a pass; the upload it carries is what gets refused.
     const ticket = await as(ed.sub, "POST", `/api/events/${eventId}/upload-ticket`);
@@ -284,21 +280,18 @@ describe("trip.linked", () => {
       headers: { ...headers, "x-upload-ticket": ticket.json().ticket },
     });
     assert.equal(viaTicket.statusCode, 409);
-    assert.equal(viaTicket.json().code, "storage_pending");
-
-    const sync = await as(olivia.sub, "POST", `/api/events/${eventId}/sync`);
-    assert.equal(sync.statusCode, 409);
+    assert.equal(viaTicket.json().code, "storage_paused");
 
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM photos")).rows[0].n, 0);
     assert.equal(queued.length, 0);
   });
 
-  test("the summary reports that storage is needed", async () => {
+  test("the summary never asks the owner for storage", async () => {
     const res = await summary("trip-1", olivia.sub);
     assert.equal(res.statusCode, 200);
     const s = res.json();
     assert.equal(s.linked, true);
-    assert.equal(s.needsStorage, true);
+    assert.equal(s.needsStorage, false);
     assert.equal(s.photoCount, 0);
     assert.equal(s.videoCount, 0);
     assert.equal(s.albumCount, 0);
@@ -308,23 +301,15 @@ describe("trip.linked", () => {
   });
 });
 
-describe("connecting storage later", () => {
-  test("an album made while pending survives, and the event starts taking photos", async () => {
+describe("once the admin connects storage", () => {
+  test("the event takes photos, with nothing for its owner to do", async () => {
     const album = await as(olivia.sub, "POST", `/api/events/${eventId}/folders`, { name: "Day one" });
     assert.equal(album.statusCode, 201);
 
-    const conn = await as(olivia.sub, "POST", "/api/storage/dev-memory");
-    assert.ok([200, 201].includes(conn.statusCode));
-    const connectionId = conn.json().connection.id;
-
-    // The existing change-storage flow; no folder given = create a new one.
-    const res = await as(olivia.sub, "PUT", `/api/events/${eventId}/storage`, { connectionId });
-    assert.equal(res.statusCode, 200);
-    const event = res.json().event;
-    assert.equal(res.json().removedPhotos, 0);
-    assert.equal(event.storage.pending, false);
+    assert.equal((await as(olivia.sub, "POST", "/api/admin/storage/dev-memory")).statusCode, 201);
+    const event = (await as(olivia.sub, "GET", `/api/events/${eventId}`)).json().event;
     assert.equal(event.storage.connected, true);
-    assert.equal(event.storage.folderName, "InFrame · Lisbon long weekend");
+    assert.equal(event.storage.paused, null);
     assert.equal(event.can.upload, true);
     assert.deepEqual(event.folders.map((f: { name: string }) => f.name), ["Day one"]);
 

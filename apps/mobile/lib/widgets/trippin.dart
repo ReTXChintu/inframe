@@ -54,27 +54,3 @@ class TrippinChip extends StatelessWidget {
     );
   }
 }
-
-/// The event has no place for its photos yet. The owner gets the way to pick one; everyone else
-/// learns why there are no photos.
-class StoragePendingBanner extends StatelessWidget {
-  const StoragePendingBanner({super.key, required this.isOwner, this.onConnect});
-  final bool isOwner;
-  final VoidCallback? onConnect;
-
-  @override
-  Widget build(BuildContext context) => Note(
-    lead: const DsIcon(Ic.folder),
-    bold: isOwner ? 'Pick where photos are kept' : 'No photos yet',
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          isOwner ? 'Your own Google Drive or MEGA. Nobody can add photos until you do.' : 'Photos will appear once the owner picks where to keep them.',
-          style: context.ds.t(13),
-        ),
-        if (isOwner && onConnect != null) ...[const SizedBox(height: 10), Btn('Pick a place', small: true, onTap: onConnect), const SizedBox(height: 4)],
-      ],
-    ),
-  );
-}

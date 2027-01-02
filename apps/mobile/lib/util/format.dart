@@ -43,7 +43,7 @@ String formatDuration(Duration d) {
 
 String formatBytes(int? n) {
   if (n == null || n == 0) return '—';
-  const units = ['B', 'KB', 'MB', 'GB'];
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   var v = n.toDouble();
   var i = 0;
   while (v >= 1024 && i < units.length - 1) {

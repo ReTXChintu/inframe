@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { mediaTypeOf } from "../lib/images.js";
-import { META_FOLDER, StorageError, type ByteRange, type FolderRef, type RemoteFile, type StorageProvider } from "./types.js";
+import { StorageError, type ByteRange, type FolderRef, type StorageProvider } from "./types.js";
 
 /*
  * DEVELOPMENT ONLY. A fake storage account held in this process's memory, so
@@ -31,15 +30,8 @@ export class MemoryProvider implements StorageProvider {
 
   private get(id: string): Node {
     const n = nodes.get(id);
-    if (!n || n.trashed) throw new StorageError("That file or folder doesn't exist (memory storage resets on restart).");
+    if (!n || n.trashed) throw new StorageError("That file or folder doesn't exist (memory storage resets on restart).", "missing");
     return n;
-  }
-
-  async resolveFolder(input: string): Promise<FolderRef> {
-    const id = input.trim().replace(/^memory:\/\//, "");
-    const n = id === "" || id === "/" ? this.get(ROOT) : this.get(id);
-    if (!n.dir) throw new StorageError("That's a file, not a folder.");
-    return { id: n.id, name: n.name, url: null };
   }
 
   async createFolder(name: string, parentId = ROOT): Promise<FolderRef> {
@@ -50,21 +42,6 @@ export class MemoryProvider implements StorageProvider {
 
   async ensureSubfolder(parentId: string, name: string): Promise<string> {
     return children(parentId).find((c) => c.dir && c.name === name)?.id ?? (await this.createFolder(name, parentId)).id;
-  }
-
-  async listMedia(folderId: string): Promise<RemoteFile[]> {
-    const out: RemoteFile[] = [];
-    const walk = (id: string, path: string[], pathIds: string[]) => {
-      for (const c of children(id)) {
-        if (c.dir) {
-          if (c.name !== META_FOLDER) walk(c.id, [...path, c.name], [...pathIds, c.id]);
-        } else if (mediaTypeOf(c.name, c.mime)) {
-          out.push({ id: c.id, name: c.name, mimeType: c.mime ?? null, mediaType: mediaTypeOf(c.name, c.mime)!, size: c.data?.length ?? null, parentId: id, path, pathIds, takenAt: null });
-        }
-      }
-    };
-    walk(this.get(folderId).id, [], []);
-    return out;
   }
 
   async upload(folderId: string, name: string, mimeType: string, data: Buffer): Promise<string> {

@@ -108,7 +108,7 @@ class _LoginScreenState extends State<LoginScreen> {
       SheetBody(gap: 7, [
         line(Ic.prints, 'One album for the whole group'),
         line(Ic.lock, 'Your selfie is never shown to others'),
-        line(Ic.cloud, 'Full-size photos stay in your own Drive or MEGA'),
+        line(Ic.cloud, 'Every photo kept at full size'),
       ]),
       if (_error != null) Problem(_error!),
       Btn('Sign in', tall: true, busy: _busy, onTap: _signIn),

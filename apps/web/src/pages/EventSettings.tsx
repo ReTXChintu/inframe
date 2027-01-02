@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { firstName, formatBytes, KIND_LABEL, num, plural, prettyCode, PROVIDER_LABEL, ROLE_LABEL, shortDates, timeAgo } from "@/lib/format";
+import { firstName, formatBytes, KIND_LABEL, num, plural, prettyCode, ROLE_LABEL, shortDates, timeAgo } from "@/lib/format";
 import { useEvent } from "@/lib/queries";
 import { allowanceLeft, type EventDetail, type EventKind, type Folder, type Member, type PendingInvite, type PhotoPage } from "@/lib/types";
 import { NewAlbum } from "@/components/event/Albums";
@@ -11,8 +11,8 @@ import { Calendar, calendarHint } from "@/components/Calendar";
 import { errorMessage, useFeedback } from "@/components/feedback";
 import { KIND_SCENES, Scene } from "@/components/Painted";
 import { ShareDrawer } from "@/components/ShareDrawer";
-import { emptyStorageChoice, ProviderMark, StoragePicker, storageReady, useStorageReturn, type StorageChoice } from "@/components/StoragePicker";
-import { noStorageLine, TrippinTag } from "@/components/Trippin";
+import { PAUSED_LINE } from "@/components/Paused";
+import { TrippinTag } from "@/components/Trippin";
 import { Avatar, Button, Choices, Drawer, Empty, Ic, IconButton, KIND_ICON, LinkButton, photoAlt, photoSrc, Pic, SwitchLine, TextField, useTitle, Waiting } from "@/components/ui";
 
 const GB = 1024 ** 3;
@@ -327,7 +327,7 @@ function Limits({ event, onDone }: { event: EventDetail; onDone: () => void }) {
 function YouCanAdd({ event }: { event: EventDetail }) {
   const left = event.guestAllowance ? allowanceLeft(event.guestAllowance) : null;
   const [title, line] = !event.can.upload
-    ? ["Only the hosts add photos", event.storage.connected ? "Ask them to let guests add, if you have some to share." : noStorageLine(false, firstName(event.owner.name))]
+    ? ["Only the hosts add photos", event.storage.paused ? PAUSED_LINE[event.storage.paused] : "Ask them to let guests add, if you have some to share."]
     : !left?.limited
       ? ["As many as you like", "Everyone in the event gets them at full size."]
       : left.exhausted
@@ -514,125 +514,26 @@ function Members({ event }: { event: EventDetail }) {
   );
 }
 
-// ─── Where photos are kept ───────────────────────────────────────────────
+// ─── How much room is left ───────────────────────────────────────────────
 function Storage({ event }: { event: EventDetail }) {
-  const s = event.storage;
-  const qc = useQueryClient();
-  const { toast, confirm } = useFeedback();
-  const [params] = useSearchParams();
-  // ?connect=1: sent here by "Pick where photos are kept".
-  const [changing, setChanging] = useState(event.isOwner && (params.has("storage") || params.has("connect")));
-  const [choice, setChoice] = useState<StorageChoice>(emptyStorageChoice);
-  useStorageReturn(() => event.isOwner && setChanging(true));
-  const placed = s.connected && s.provider !== null;
-  const count = event.counts.all ?? 0;
-
-  const sync = useMutation({
-    mutationFn: () => api(`/api/events/${event.id}/sync`, { method: "POST" }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["event", event.id] });
-      toast("Looking in the folder for new photos.", "info");
-    },
-    onError: (err) => toast(errorMessage(err), "error"),
-  });
-  const change = useMutation({
-    mutationFn: () => api<{ removedPhotos: number }>(`/api/events/${event.id}/storage`, { method: "PUT", body: { connectionId: choice.connectionId, folder: choice.mode === "existing" ? choice.folder.trim() : null } }),
-    onSuccess: ({ removedPhotos }) => {
-      for (const key of [["event", event.id], ["photos"], ["events"]]) qc.invalidateQueries({ queryKey: key });
-      setChanging(false);
-      toast(removedPhotos ? `Moved. ${plural(removedPhotos, "photo")} from the old folder left the album.` : `${event.name} can take photos now.`);
-    },
-    onError: (err) => toast(errorMessage(err), "error"),
-  });
-  const use = async () => {
-    if (placed || (!s.pending && count > 0)) {
-      const ok = await confirm({
-        title: `Move ${event.name}?`,
-        body: `It starts again in the new folder. ${count > 0 ? `${plural(count, "photo")} already here leave the album for everyone, but the files stay` : "Files already there stay"} in ${s.folderName ?? "the old folder"}.`,
-        confirmLabel: "Move it",
-        cancelLabel: "Keep it as it is",
-        danger: true,
-      });
-      if (!ok) return;
-    }
-    change.mutate();
-  };
-  const title = placed ? PROVIDER_LABEL[s.provider!] : s.pending || !s.provider ? "Not picked yet" : `${PROVIDER_LABEL[s.provider]} is disconnected`;
-
+  const { usedBytes, maxBytes, paused } = event.storage;
+  if (usedBytes === null || maxBytes === null) return null;
+  const fill = Math.min(100, (usedBytes / maxBytes) * 100);
   return (
-    <Section id="storage" title="Where photos are kept" sub="Full-size files, in your own account. Photos put in the folder itself turn up here too.">
-      <div className="col" style={{ background: "var(--a)", color: "var(--at)", borderRadius: 28, padding: "18px 20px", gap: 14 }}>
-        <div className="row" style={{ gap: 14 }}>
-          {s.provider ? (
-            <span className="flex flex-none items-center justify-center" style={{ width: 52, height: 52, borderRadius: 16, background: "#ffffff" }}>
-              <ProviderMark provider={s.provider} size={28} />
-            </span>
-          ) : (
-            <Ic n="cloud" s={40} w={1.6} />
-          )}
-          <span className="col grow" style={{ gap: 0 }}>
-            <b className="h" style={{ fontSize: 21 }}>
-              {title}
-            </b>
-            {placed ? (
-              <span style={{ fontSize: 13.5, overflowWrap: "anywhere" }}>
-                Folder: {s.folderName ?? "InFrame"}
-                {s.accountLabel && (
-                  <>
-                    <br />
-                    {s.accountLabel}
-                  </>
-                )}
-                <br />
-                {s.syncState === "syncing" ? "Looking for new photos now" : `Last looked ${timeAgo(s.lastSyncedAt)}`}
-              </span>
-            ) : (
-              <span style={{ fontSize: 13.5 }}>{event.isOwner ? "Nobody can add photos until you pick a place." : `Only ${firstName(event.owner.name)} can pick a place.`}</span>
-            )}
-          </span>
-        </div>
-        {(s.error || s.syncError) && (
-          <p role="status" className="row" style={{ background: "var(--card)", color: "var(--bad)", fontWeight: 600, borderRadius: 14, padding: "10px 14px" }}>
-            <Ic n="alert" s={20} />
-            <span className="grow">{s.error ?? s.syncError}</span>
-          </p>
-        )}
-        {(event.isHost || s.folderUrl) && (
-          <div className="row wrap" style={{ gap: 8 }}>
-            {event.isOwner && (
-              <Button kind="sky" size="sm" onClick={() => setChanging(true)}>
-                {placed ? "Change the folder" : "Pick a place"}
-              </Button>
-            )}
-            {placed && event.isHost && (
-              <Button kind="soft" size="sm" icon="again" loading={sync.isPending} disabled={s.syncState === "syncing"} onClick={() => sync.mutate()}>
-                Look for new photos
-              </Button>
-            )}
-            {s.folderUrl && (
-              <a href={s.folderUrl} target="_blank" rel="noreferrer" className="btn2 sm" title="Opens in a new tab">
-                <Ic n="folder" s={18} />
-                Open the folder
-              </a>
-            )}
-          </div>
+    <Section id="storage" title="Room for photos" sub="InFrame keeps every photo and video at full size. There's nothing for you to set up.">
+      <div className="col" style={{ background: "var(--a)", color: "var(--at)", borderRadius: 28, padding: "20px 22px", gap: 12 }}>
+        <b className="h num" style={{ fontSize: 26 }}>
+          {usedBytes > 0 ? formatBytes(usedBytes) : "Nothing"} of {formatBytes(maxBytes)} used
+        </b>
+        <span className="bar" role="img" aria-label={`${Math.round(fill)}% used`} style={{ height: 10, background: "color-mix(in srgb, var(--at) 18%, transparent)" }}>
+          <i style={{ width: `${fill}%`, background: "var(--at)" }} />
+        </span>
+        {paused ? (
+          <span>New photos are paused. {PAUSED_LINE[paused]}</span>
+        ) : (
+          fill >= 90 && <span>It's nearly full. Whoever runs this InFrame can give the event more room.</span>
         )}
       </div>
-      <Drawer
-        open={changing}
-        onClose={() => setChanging(false)}
-        title="Where photos are kept"
-        footer={
-          <Button loading={change.isPending} disabled={!storageReady(choice)} onClick={use}>
-            Keep them here
-          </Button>
-        }
-      >
-        <p className="sub" style={{ fontSize: 14 }}>
-          Full-size photos go into your own account. Guests don't need one.
-        </p>
-        <StoragePicker value={choice} onChange={setChoice} returnTo={`/events/${event.id}/settings`} eventName={event.name} />
-      </Drawer>
     </Section>
   );
 }
@@ -727,7 +628,6 @@ function TheEnd({ event }: { event: EventDetail }) {
     },
     onError: (err) => toast(errorMessage(err), "error"),
   });
-  const place = event.storage.provider ? PROVIDER_LABEL[event.storage.provider] : "own storage";
   return (
     <Section title={own ? "Finished with it?" : "Not for you?"}>
       <Button
@@ -738,7 +638,7 @@ function TheEnd({ event }: { event: EventDetail }) {
         onClick={async () => {
           const ok = await confirm(
             own
-              ? { title: `Delete ${event.name}?`, body: `It goes for everyone, along with its albums and the faces found in it. The photos in your ${place} stay.`, confirmLabel: "Delete", cancelLabel: "Keep it", danger: true }
+              ? { title: `Delete ${event.name}?`, body: `It goes for everyone, along with its photos, its albums and the faces found in it. Save the ones you want first.`, confirmLabel: "Delete", cancelLabel: "Keep it", danger: true }
               : { title: `Leave ${event.name}?`, body: "You stop seeing its photos. The ones you added stay.", confirmLabel: "Leave", cancelLabel: "Stay", danger: true },
           );
           if (ok) end.mutate();

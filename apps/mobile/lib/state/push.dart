@@ -18,7 +18,7 @@ Uri? pushLink(Map<String, dynamic> data) {
   final link = data['link'];
   if (link is String) {
     final uri = Uri.tryParse(link);
-    if (uri != null && eventIdFromLink(uri) != null) return uri;
+    if (uri != null && (eventIdFromLink(uri) != null || storageReturnFromLink(uri) != null)) return uri;
   }
   final eventId = data['eventId'];
   if (eventId is String && eventId.isNotEmpty) return Uri(scheme: 'inframe', host: 'app', pathSegments: ['events', eventId]);

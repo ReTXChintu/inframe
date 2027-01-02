@@ -26,7 +26,7 @@ import 'package:inframe/uploads/upload_queue.dart';
 import 'package:inframe/widgets/ds/ds.dart';
 import 'package:inframe/widgets/gallery.dart';
 import 'package:inframe/widgets/phone_thumb.dart';
-import 'package:inframe/widgets/storage.dart';
+import 'package:inframe/screens/photo_storage_screen.dart';
 import 'package:provider/provider.dart';
 
 import 'sample.dart';
@@ -260,7 +260,7 @@ final scenes = <Scene>[
   }),
   Scene('rolls', (_) => over((c) => showRolls(c, eventId: 'goa', you: Person(self())))),
   Scene('invite', (_) => over((c) => showShareSheet(c, EventDetail(detail('goa'))))),
-  Scene('store', (_) => over((c) => openStore(c, eventId: 'zoya', eventName: 'Zoya turns 25', event: EventDetail(detail('zoya'))))),
+  Scene('photo-storage', (_) => const PhotoStorageScreen()),
   const Scene('you', _home, tab: HomeTab.you),
   Scene('you-lower', _home, tab: HomeTab.you, act: (t) => drag(t, 560)),
   const Scene('you-empty', _home, tab: HomeTab.you, server: _empty),

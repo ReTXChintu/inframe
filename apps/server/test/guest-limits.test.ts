@@ -89,9 +89,9 @@ let guestId = "";
 describe("per-guest upload limits", () => {
   test("a new event starts at 300 files and 2 GB per guest; hosts have no allowance to watch", async () => {
     await signUp("owner");
-    const conn = await as("owner", "POST", "/api/storage/dev-memory");
-    assert.ok([200, 201].includes(conn.statusCode));
-    const created = await as("owner", "POST", "/api/events", { name: "Picnic", kind: "party", storage: { connectionId: conn.json().connection.id } });
+    await pool.query("UPDATE users SET is_admin = true WHERE email = 'owner@example.com'");
+    assert.equal((await as("owner", "POST", "/api/admin/storage/dev-memory")).statusCode, 201);
+    const created = await as("owner", "POST", "/api/events", { name: "Picnic", kind: "party" });
     assert.equal(created.statusCode, 201);
     const event = created.json().event;
     eventId = event.id;

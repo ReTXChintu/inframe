@@ -358,8 +358,7 @@ export async function handleTrippinEvent(delivery: TrippinDelivery, log?: Fastif
           [eventId, trip.url ?? null, tripName(trip.title), start, end],
         );
       } else {
-        // No storage yet: the owner picks a Drive/MEGA folder in InFrame. The join code
-        // starts off: the people come from the trip, and the owner can open it up later.
+        // The join code starts off: the people come from the trip, and the owner can open it up later.
         const row = await one<{ id: string }>(
           `INSERT INTO events (owner_id, name, kind, starts_on, ends_on, join_code, join_enabled,
                                external_source, external_id, external_url, external_linked)
@@ -430,6 +429,7 @@ export interface TripSummary {
   videoCount: number;
   albumCount: number;
   coverThumbUrl: string | null;
+  /** Always false since every event shares InFrame's own storage; Trippin still reads it. */
   needsStorage: boolean;
   updatedAt: Date;
 }
@@ -440,14 +440,12 @@ export async function tripSummary(tripId: string, viewerSub?: string | null): Pr
     id: string;
     cover_photo_id: string | null;
     guests_see_all: boolean;
-    needs_storage: boolean;
     photo_count: number;
     video_count: number;
     album_count: number;
     updated_at: Date;
   }>(
     `SELECT e.id, e.cover_photo_id, e.guests_see_all,
-            (e.storage_folder_id IS NULL OR e.storage_connection_id IS NULL) AS needs_storage,
             (SELECT count(*)::int FROM photos p WHERE p.event_id = e.id AND p.status = 'ready' AND p.media_type = 'image') AS photo_count,
             (SELECT count(*)::int FROM photos p WHERE p.event_id = e.id AND p.status = 'ready' AND p.media_type = 'video') AS video_count,
             (SELECT count(*)::int FROM folders f WHERE f.event_id = e.id) AS album_count,
@@ -483,7 +481,7 @@ export async function tripSummary(tripId: string, viewerSub?: string | null): Pr
     videoCount: e.video_count,
     albumCount: e.album_count,
     coverThumbUrl: coverId ? `${config.appUrl}${photoUrl(coverId, "thumb")}` : null,
-    needsStorage: e.needs_storage,
+    needsStorage: false,
     updatedAt: e.updated_at,
   };
 }

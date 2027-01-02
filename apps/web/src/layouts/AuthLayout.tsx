@@ -27,7 +27,7 @@ export function AuthLayout() {
               [
                 ["prints", "One album for the whole group"],
                 ["lock", "Your selfie is never shown to others"],
-                ["cloud", "Full-size photos stay in your own Drive or MEGA"],
+                ["cloud", "Every photo kept at full size"],
               ] as const
             ).map(([icon, words]) => (
               <li key={icon} className="row">

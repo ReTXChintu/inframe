@@ -5,11 +5,11 @@ Shared photo albums for trips, weddings and parties. Everyone adds photos, and I
 - **Sign in with your account**: one account for InFrame, SpendLog and Trippin, through the shared OpenID Connect identity server. InFrame keeps no passwords.
 - **Events** (trip / wedding / party / other) with dates, a cover, albums, and roles: **owner**, **co-host**, **guest**.
 - **Invite people** with an 8-character code (`XXXX-XXXX`), a link, a QR code, or by email. Email invitees join with one click, as a guest or a co-host.
-- **Storage is yours, and the server keeps no files.** Each event lives in a Google Drive or MEGA folder that the owner connects:
-  - **Photos and videos** from guests end up in that folder. The server only holds an upload on disk until a worker has copied it there.
-  - Photos you drop into the folder directly are picked up automatically.
-  - Sub-folders become albums.
-  - Each photo's thumbnail and preview (a video's poster frame) are saved next to it, in a hidden `.inframe` sub-folder of the same folder.
+- **Nobody has to think about storage.** The super admin connects any number of Google Drive and MEGA accounts, in the order they should fill up, and every event shares them:
+  - New photos go to the first account in the order that works and has room. When it's full, the next one takes over.
+  - An account that holds photos keeps its place in the order; unused ones can still be moved.
+  - The server only holds an upload on disk until a worker has copied it to an account. With no room anywhere, photos wait there and go in by themselves later.
+  - Each event may hold 25 GB unless the super admin says otherwise, for all events or for one.
 - **Videos** are stored and played (with seeking) but never face-scanned.
 - **Duplicate check:** a file with the same name, size and modified date as one already in the event (or already queued) gets a *Skip duplicates / Upload anyway* prompt.
 - **Face matching** through an external model URL:
@@ -36,14 +36,15 @@ apps/server  Fastify 5 + Postgres (Neon) + pgvector + pg-boss   (API, jobs, real
 | Step | What happens |
 |------|--------------|
 | Upload | The browser (or the Android app, as a native background upload) sends each file on its own request, so every file gets real progress. The API streams it to the **spool** (`SPOOL_DIR`), records it, queues `photo-ingest` and answers `202` right away: from then on the user can close the tab or the app. |
-| Store | A **worker process** streams the spooled file into the event's Drive/MEGA folder (or its album sub-folder) and deletes the spool copy. If storage keeps failing, the spool copy is kept so *Retry* can resend it (it's cleaned up after 7 days). |
+| Store | A **worker process** streams the spooled file to the first account with room, into the event's folder there (or its album sub-folder), notes the account on the photo, and deletes the spool copy. An account that is full or refuses the sign-in is skipped; a dropped connection is only retried. With no account left, the spool copy waits up to 30 days and is sent once there's room. |
 | Ingest | The worker converts HEIC and makes a 480px thumbnail and a 2000px preview in memory (for videos: a poster frame and the duration, via the bundled ffmpeg). It saves them as `<folder>/.inframe/<name>.<hash>.thumb.webp` and `.preview.webp`, then queues `photo-faces` (photos only). The hash comes from the original's storage id, so two photos with the same name never share files. |
 | Faces | The preview (≤1920px JPEG) is sent to the model's `/extract`. Each face's 512-d embedding is L2-normalised and stored in `faces` (pgvector). |
 | Match | A person matches a photo when any face in it has cosine similarity `> MATCH_THRESHOLD` with that person's selfie. Only people belonging to members of that event are checked. Results go in `photo_matches`. They are recomputed when a selfie changes, someone joins or leaves, or a photo is re-scanned. |
-| Sync | Every `SYNC_CRON` (and on demand), each event's folder is listed, skipping `.inframe` folders. New files are ingested; files deleted from the folder disappear from InFrame, and their thumbnail and preview are trashed. |
-| Serving | Thumbnails and previews are streamed from storage through a size-capped **memory** cache (`MEDIA_CACHE_MB`). Originals support HTTP `Range`, so videos seek without downloading the whole file. If someone empties a `.inframe` folder, the missing files are rebuilt automatically. Selfies (512px) are kept in the database, since guests may have no storage of their own. |
+| Check | Every hour a worker looks at the accounts it hasn't seen for 6 hours: signs in (which also keeps free MEGA accounts active), notes how full they are, and sends waiting photos. The super admin gets a notification when the room is nearly gone or a sign-in is refused. |
+| Delete | Deleting a photo, an event or an account moves the files to the bin of the storage account they're in. |
+| Serving | Thumbnails and previews are streamed from storage through a size-capped **memory** cache (`MEDIA_CACHE_MB`). Originals support HTTP `Range`, so videos seek without downloading the whole file. If someone empties a `.inframe` folder, the missing files are rebuilt automatically. Selfies (512px) are kept in the database, since they belong to people, not events. |
 
-What a folder looks like in Drive/MEGA:
+What an event's folder looks like in each account that holds some of its photos:
 
 ```
 InFrame · Goa trip/
@@ -82,7 +83,7 @@ Generate `JWT_SECRET`, `ENCRYPTION_KEY` and `MEDIA_SECRET`:
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ```
 
-`ENCRYPTION_KEY` encrypts stored Google refresh tokens and MEGA passwords. Changing it means everyone reconnects their storage.
+`ENCRYPTION_KEY` encrypts stored Google refresh tokens and MEGA passwords. Changing it means signing in to every storage account again.
 
 ### Sign-in (identity server)
 InFrame, SpendLog and Trippin share one OpenID Connect identity server; InFrame has no sign-up or passwords of its own. Register two clients there:
@@ -99,6 +100,7 @@ The identity server only proves who someone is. After that InFrame runs on its o
 ### The super admin
 The **first account that signs in becomes the super admin**. It gets an **Admin** page (header menu, or Settings on a phone) that manages, without touching `.env` or restarting:
 - **Face model:** URL, API key and header, timeout, and match strictness, with a *Test connection* button.
+- **Photo storage:** the Google Drive and MEGA accounts, their order, a limit for each, and how much an event may hold. Also in the phone app, under Me.
 - **Google Drive:** the OAuth client ID and secret, with the redirect URI ready to copy.
 - **Email (SMTP):** host, port, TLS, username, password and from-address, with a *Send test email* button.
 
@@ -124,21 +126,22 @@ Any InsightFace-style service with 512-d embeddings works, including the antelop
 Google Cloud console:
 1. Create a project.
 2. Enable the **Google Drive API**.
-3. Configure the OAuth consent screen. While in "Testing", add your Google accounts as test users.
+3. Configure the OAuth consent screen as *External*, then **publish the app**. While it's in "Testing", Google signs InFrame out every 7 days.
 4. Create credentials → **OAuth client ID** → *Web application*.
 5. Add the authorised redirect URI `{APP_URL}/api/storage/google/callback`, e.g. `http://localhost:5173/api/storage/google/callback`.
 6. Paste the client ID and secret into **Admin → Settings → Google Drive**, or put them in `.env`.
+7. In **Admin → Photo storage**, press *Google Drive* once for each account.
 
-This is used only to reach the storage folder; sign-in to InFrame goes through the identity server. It uses the full `drive` scope because owners can point an event at an existing folder that already holds photos. A public launch needs Google's verification for that scope.
+This is used only to keep photos; sign-in to InFrame goes through the identity server. It asks for the `drive.file` scope, so InFrame can only see files it made itself, and Google needs no verification for it.
 
 ### 5. MEGA (optional)
-Nothing to configure on the server. Owners connect MEGA in **Settings → Storage** with their MEGA email and password; InFrame stores them encrypted. MEGA accounts with two-factor login can't be used, because the login can't be kept alive.
+Nothing to configure on the server. In **Admin → Photo storage**, press *MEGA* and sign in, once for each account; InFrame stores the passwords encrypted. MEGA accounts with two-factor login can't be used, because the login can't be kept alive.
 
 ### 6. Email (optional in development)
 Set SMTP in **Admin → Settings → Email**, or with `SMTP_*` / `MAIL_FROM` in `.env`, for event invites. Without `SMTP_HOST`, emails are printed to the server log, so you can click the links locally.
 
 ### Trying it without Google or MEGA
-Set `DEV_MEMORY_STORAGE=true`. A **Dev memory storage** option then appears when you create an event, and the whole flow works against it: upload, thumbnails, faces, sync, ZIP. Everything in it is lost when the server restarts, and the server refuses to start with it in production. Since those files live in the API process's memory, the API then runs the workers itself (`npm run dev` still starts a worker process, which exits straight away in this mode).
+Set `DEV_MEMORY_STORAGE=true`. A **Dev memory storage** option then appears in Admin → Photo storage, and the whole flow works against it: upload, thumbnails, faces, ZIP. Everything in it is lost when the server restarts, and the server refuses to start with it in production. Since those files live in the API process's memory, the API then runs the workers itself (`npm run dev` still starts a worker process, which exits straight away in this mode).
 
 ## Production
 
@@ -153,7 +156,7 @@ pm2 startOrReload ecosystem.config.cjs --update-env   # "inframe" (API + realtim
 - Put a TLS-terminating proxy (Caddy, Nginx, Traefik) in front, and forward websockets for `/socket.io`.
 - Files live in Drive/MEGA and data in Postgres. The only disk use is the spool: uploads waiting for a worker. Give `SPOOL_DIR` room for a backlog of videos. Workers must run on the same machine as the API, since they read the spool.
 - Limits: `MAX_UPLOAD_MB` per photo (default 50), `MAX_VIDEO_MB` per video (default 4096).
-- Scale with more worker processes (`INFRAME_WORKERS`, default 2) and `WORKER_CONCURRENCY` jobs each. `WORKER_QUEUES=store,faces,sync` picks which queues a worker serves, e.g. a dedicated face-scanning worker.
+- Scale with more worker processes (`INFRAME_WORKERS`, default 2) and `WORKER_CONCURRENCY` jobs each. `WORKER_QUEUES=store,faces,sync` picks which queues a worker serves (`sync` is the storage checks and deletions), e.g. a dedicated face-scanning worker.
 - Memory to plan for: `MEDIA_CACHE_MB` for the thumbnail cache, plus a photo being processed per worker job.
 
 ### As a container
@@ -178,7 +181,7 @@ A Flutter app for the same API:
 - **background uploads**: each file is a native upload (WorkManager foreground service with a progress notification), so it carries on with the app in the background or closed. It authenticates with a 24-hour *upload ticket* (`POST /api/events/:id/upload-ticket`, sent as `x-upload-ticket`) instead of the short-lived access token
 - the duplicate check, and video playback in the viewer
 - **selfies with the phone camera** (works even when the website runs on plain http)
-- family members, cross-event "My photos", basic event settings, and MEGA connections
+- family members, cross-event "My photos", event settings, and the super admin's photo storage
 
 It keeps its refresh token in the phone's secure storage: it sends `x-inframe-client: mobile`, and the API returns the token in the body instead of a cookie. The app checks `/app-version.json` and offers an update when a newer build is published.
 
@@ -223,14 +226,14 @@ apps/server/src
   db/                  pool, migrator, migrations/*.sql
   auth/                OpenID Connect sign-in, access/refresh tokens, request guard
   model/client.ts      the external face-model client
-  storage/             StorageProvider interface + Google Drive, MEGA and dev-memory adapters
-  jobs/                pg-boss queues and the ingest / faces / sync workers
+  storage/             the shared pool of accounts (pool.ts) + Google Drive, MEGA and dev-memory adapters
+  jobs/                pg-boss queues and the store / ingest / faces / storage-check workers
   services/            access rules, matching (pgvector), photo listing
   realtime/io.ts       Socket.IO (JWT-authenticated rooms per user and event)
   routes/              auth, me+people, storage, events, members+invites, photos, media
 apps/web/src
   pages/               one file per screen
-  components/          UI kit, photo grid, viewer, selfie capture, share sheet, storage picker
+  components/          UI kit, photo grid, viewer, selfie capture, share sheet, photo storage
   lib/                 API client, auth, socket, upload queue, formatting
 ```
 

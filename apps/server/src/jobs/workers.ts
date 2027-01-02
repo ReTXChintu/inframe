@@ -11,27 +11,20 @@ import { toVector } from "../lib/vector.js";
 import { extractFaces, ModelError } from "../model/client.js";
 import { toEvent, toUser } from "../realtime/io.js";
 import { matchPhoto } from "../services/matching.js";
-import {
-  derivativeName,
-  eventStorage,
-  forgetMetaFolder,
-  markConnection,
-  metaFolderFor,
-  StorageError,
-} from "../storage/index.js";
+import { derivativeName, forgetMetaFolder, loadConnection, markConnection, metaFolderFor, photoStorage, providerFor, StorageError } from "../storage/index.js";
+import { albumFolder, eventFolder, forgetFolders, markFull, nextAccount, noteStored, PAUSED_TEXT, poolAccounts, poolPaused, refreshSpace, type TrashJob } from "../storage/pool.js";
 import type { StorageProvider } from "../storage/types.js";
 import { noteMatches, notePhotoReady } from "../services/push.js";
 import {
   boss,
   enqueueFaces,
   enqueueIngestMany,
-  enqueueSync,
   isLastAttempt,
   Q,
   type FacesJob,
   type IngestJob,
-  type SyncJob,
 } from "./queue.js";
+import { storeWaiting } from "./waiting.js";
 
 interface PhotoJobRow {
   id: string;
@@ -45,6 +38,7 @@ interface PhotoJobRow {
   mime_type: string | null;
   size_bytes: number | null;
   spool_path: string | null;
+  storage_connection_id: string | null;
   storage_file_id: string | null;
   storage_parent_id: string | null;
   thumb_file_id: string | null;
@@ -73,21 +67,58 @@ async function putDerivative(provider: StorageProvider, parentId: string, name: 
   }
 }
 
-/** Storage folder an upload belongs in: its album's sub-folder (created on demand), else the event root. */
-async function targetFolder(photo: PhotoJobRow, rootId: string, provider: StorageProvider) {
-  if (!photo.folder_id) return rootId;
-  const folder = await one<{ name: string; storage_folder_id: string | null }>(
-    "SELECT name, storage_folder_id FROM folders WHERE id = $1",
-    [photo.folder_id],
-  );
-  if (!folder) return rootId;
-  if (folder.storage_folder_id) return folder.storage_folder_id;
-  const id = await provider.ensureSubfolder(rootId, folder.name);
-  await query("UPDATE folders SET storage_folder_id = $2 WHERE id = $1", [photo.folder_id, id]);
-  return id;
+interface Stored {
+  provider: StorageProvider;
+  connId: string;
+  fileId: string;
+  parent: string;
 }
 
-/** Synced videos only exist in storage: copy one to the spool so ffmpeg can read it. */
+/**
+ * Put the spooled original in the first account that works and has room, going on to the next one
+ * when an account turns out to be full or refuses our sign-in.
+ */
+async function storeOriginal(photo: PhotoJobRow, spooled: string): Promise<Stored> {
+  const size = fs.statSync(spooled).size;
+  const skip = new Set<string>();
+  const again = new Set<string>();
+  for (;;) {
+    const account = await nextAccount(size, skip);
+    if (!account) throw new StorageError(PAUSED_TEXT[(await poolPaused()) ?? "full"], "full");
+    try {
+      const provider = providerFor(account);
+      const root = await eventFolder(photo.event_id, account, provider);
+      const parent = await albumFolder(photo.folder_id, root, account, provider);
+      const mime = mimeFor(photo.original_name, photo.mime_type);
+      const fileId = await provider.uploadStream(parent, photo.original_name, mime, fs.createReadStream(spooled), size);
+      // Saved straight away: a retry after a later failure never uploads it twice.
+      const kept = await one(
+        `UPDATE photos SET storage_connection_id = $2, storage_file_id = $3, storage_parent_id = $4, updated_at = now()
+          WHERE id = $1 RETURNING 1`,
+        [photo.id, account.id, fileId, parent],
+      );
+      // Deleted while it was being stored: nobody will ever ask for this copy.
+      if (!kept) await provider.trash(fileId).catch(() => {});
+      await noteStored(account.id, size);
+      return { provider, connId: account.id, fileId, parent };
+    } catch (err) {
+      await markConnection(account.id, err);
+      if (!(err instanceof StorageError)) throw err;
+      if (err.kind === "full") await markFull(account.id);
+      if (err.kind === "full" || err.kind === "broken") {
+        skip.add(account.id);
+      } else if (err.kind === "missing" && !again.has(account.id)) {
+        // Its folder was deleted in the account itself: start a new one.
+        again.add(account.id);
+        await forgetFolders(photo.event_id, account.id);
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
+/** A video without its copy on the server any more: fetch it so ffmpeg can read it. */
 async function downloadToSpool(provider: StorageProvider, fileId: string): Promise<string> {
   await ensureSpool();
   const file = newSpoolPath();
@@ -96,14 +127,14 @@ async function downloadToSpool(provider: StorageProvider, fileId: string): Promi
   return file;
 }
 
-const MAX_SYNCED_VIDEO_POSTER_BYTES = 1024 * 1024 * 1024;
+const MAX_FETCHED_VIDEO_BYTES = 1024 * 1024 * 1024;
 
 // ─── photo-ingest ─────────────────────────────────────────────────────────
-// 1. Uploads: stream the original from the spool into Drive/MEGA.
+// 1. Stream the original from the spool into one of the accounts (Drive/MEGA).
 // 2. Photos: thumbnail + preview into the folder's ".inframe" sub-folder, then
 //    queue the face scan. Videos: a poster frame + duration; never face-scanned.
 // 3. Delete the spooled copy.
-async function ingest(job: PgBoss.JobWithMetadata<IngestJob>) {
+export async function ingest(job: Pick<PgBoss.JobWithMetadata<IngestJob>, "data" | "retryCount" | "retryLimit">) {
   const { photoId } = job.data;
   const photo = await loadPhoto(photoId);
   if (!photo) return; // deleted while queued
@@ -111,42 +142,29 @@ async function ingest(job: PgBoss.JobWithMetadata<IngestJob>) {
   await query("UPDATE photos SET status = 'processing', error = NULL, updated_at = now() WHERE id = $1", [photoId]);
   emitStatus(photo.event_id, photoId, { status: "processing", stage: photo.storage_file_id ? "processing" : "storing" });
 
-  let connId: string | undefined;
   let tempFile: string | null = null;
+  const spooled = spoolExists(photo.spool_path) ? photo.spool_path : null;
+  let stored: Stored | null = null;
   try {
-    const { provider, folderId, conn } = await eventStorage(photo.event_id);
-    connId = conn.id;
-    const spooled = spoolExists(photo.spool_path) ? photo.spool_path : null;
 
     // ── 1. original → storage
-    let storageFileId = photo.storage_file_id;
-    let parent = photo.storage_parent_id ?? folderId;
-    if (!storageFileId) {
+    if (photo.storage_file_id) {
+      const { provider, conn } = await photoStorage(photo);
+      const parent = photo.storage_parent_id ?? (await eventFolder(photo.event_id, conn, provider));
+      stored = { provider, connId: conn.id, fileId: photo.storage_file_id, parent };
+    } else {
       if (!spooled) throw new StorageError("The uploaded file is no longer on the server — upload it again.");
-      parent = await targetFolder(photo, folderId, provider);
-      const size = fs.statSync(spooled).size;
-      storageFileId = await provider.uploadStream(
-        parent,
-        photo.original_name,
-        mimeFor(photo.original_name, photo.mime_type),
-        fs.createReadStream(spooled),
-        size,
-      );
-      // Saved straight away: a retry after a later failure never uploads it twice.
-      await query("UPDATE photos SET storage_file_id = $2, storage_parent_id = $3, updated_at = now() WHERE id = $1", [
-        photoId,
-        storageFileId,
-        parent,
-      ]);
+      stored = await storeOriginal(photo, spooled);
       emitStatus(photo.event_id, photoId, { status: "processing", stage: "processing" });
     }
+    const { provider, fileId: storageFileId, parent } = stored;
 
     // ── 2. previews
     let d: { thumb: Buffer; preview: Buffer; width: number; height: number; takenAt: Date | null } | null = null;
     let durationMs: number | null = null;
     if (photo.media_type === "video") {
       let file = spooled;
-      if (!file && (photo.size_bytes ?? 0) <= MAX_SYNCED_VIDEO_POSTER_BYTES) {
+      if (!file && (photo.size_bytes ?? 0) <= MAX_FETCHED_VIDEO_BYTES) {
         tempFile = await downloadToSpool(provider, storageFileId);
         file = tempFile;
       }
@@ -190,13 +208,24 @@ async function ingest(job: PgBoss.JobWithMetadata<IngestJob>) {
       await enqueueFaces({ photoId });
     }
   } catch (err) {
-    if (connId) await markConnection(connId, err);
-    const final = isLastAttempt(job) || (err instanceof StorageError && err.connectionBroken);
+    if (stored) await markConnection(stored.connId, err);
+    const problem = err instanceof StorageError ? err.kind : null;
+    if (stored && problem === "full") {
+      await markFull(stored.connId);
+      // Room for the photo but not for its previews: take it out again, the retry finds another account.
+      if (spooled) {
+        await query("UPDATE photos SET storage_connection_id = NULL, storage_file_id = NULL, storage_parent_id = NULL WHERE id = $1", [photoId]);
+        await stored.provider.trash(stored.fileId).catch(() => {});
+      }
+    }
+    // Nowhere to put it: trying again in a minute won't help. The hourly check sends it on when there's room.
+    const waiting = !stored && problem === "full";
+    const final = waiting || isLastAttempt(job) || problem === "broken";
     if (!final) {
       emitStatus(photo.event_id, photoId, { status: "processing", stage: "retrying", error: short(err) });
       throw err;
     }
-    // The spooled copy is kept, so "Retry" can still store it later.
+    // The spooled copy is kept, so it can still be stored later (by itself, or with "Retry").
     await query("UPDATE photos SET status = 'failed', error = $2, updated_at = now() WHERE id = $1", [photoId, short(err)]);
     emitStatus(photo.event_id, photoId, { status: "failed", error: short(err) });
   } finally {
@@ -205,12 +234,12 @@ async function ingest(job: PgBoss.JobWithMetadata<IngestJob>) {
 }
 
 /** Preview bytes for a photo: memory cache, else its file in storage. */
-export async function previewBytes(photo: Pick<PhotoJobRow, "id" | "event_id" | "preview_file_id">, provider?: StorageProvider) {
+export async function previewBytes(photo: Pick<PhotoJobRow, "id" | "storage_connection_id" | "preview_file_id">) {
   const cached = cacheGet(mediaKey(photo.id, "preview"));
   if (cached) return cached;
   if (!photo.preview_file_id) throw new StorageError("This photo has no preview yet.");
-  const p = provider ?? (await eventStorage(photo.event_id)).provider;
-  const bytes = await p.download(photo.preview_file_id);
+  const { provider } = await photoStorage(photo);
+  const bytes = await provider.download(photo.preview_file_id);
   cacheSet(mediaKey(photo.id, "preview"), bytes);
   return bytes;
 }
@@ -284,123 +313,39 @@ export async function trashDerivatives(
   }
 }
 
-// ─── event-sync ───────────────────────────────────────────────────────────
-async function syncEvent(job: PgBoss.JobWithMetadata<SyncJob>) {
-  const { eventId } = job.data;
-  const exists = await one("SELECT 1 FROM events WHERE id = $1", [eventId]);
-  if (!exists) return;
-
-  const startedAt = new Date();
-  await query("UPDATE events SET sync_state = 'syncing', sync_error = NULL WHERE id = $1", [eventId]);
-  toEvent(eventId, "event:sync", { eventId, state: "syncing" });
-
-  let connId: string | undefined;
-  try {
-    const { provider, folderId, conn } = await eventStorage(eventId);
-    connId = conn.id;
-    const remote = await provider.listMedia(folderId);
-
-    const known = await query<{
-      id: string;
-      storage_file_id: string;
-      thumb_file_id: string | null;
-      preview_file_id: string | null;
-      updated_at: Date;
-    }>(
-      `SELECT id, storage_file_id, thumb_file_id, preview_file_id, updated_at
-         FROM photos WHERE event_id = $1 AND storage_file_id IS NOT NULL`,
-      [eventId],
-    );
-    const knownIds = new Set(known.map((k) => k.storage_file_id));
-    const remoteIds = new Set(remote.map((r) => r.id));
-
-    // Albums: a file's first sub-folder under the event folder, matched by the
-    // sub-folder's storage id first (survives renames), then by name.
-    const folders = await query<{ id: string; name: string; storage_folder_id: string | null }>(
-      "SELECT id, name, storage_folder_id FROM folders WHERE event_id = $1",
-      [eventId],
-    );
-    const folderByRemote = new Map(folders.filter((f) => f.storage_folder_id).map((f) => [f.storage_folder_id!, f.id]));
-    const folderByName = new Map(folders.map((f) => [f.name.toLowerCase(), f.id]));
-    const folderFor = async (path: string[], pathIds: string[]) => {
-      const name = path[0]?.trim();
-      const remoteId = pathIds[0];
-      if (!name || !remoteId) return null;
-      const hit = folderByRemote.get(remoteId) ?? folderByName.get(name.toLowerCase());
-      if (hit) return hit;
-      const row = await one<{ id: string }>(
-        `INSERT INTO folders (event_id, name, storage_folder_id) VALUES ($1, $2, $3)
-         ON CONFLICT (event_id, lower(name)) DO UPDATE SET storage_folder_id = COALESCE(folders.storage_folder_id, EXCLUDED.storage_folder_id)
-         RETURNING id`,
-        [eventId, name.slice(0, 80), remoteId],
-      );
-      folderByRemote.set(remoteId, row!.id);
-      folderByName.set(name.toLowerCase(), row!.id);
-      return row!.id;
-    };
-
-    const fresh: IngestJob[] = [];
-    for (const file of remote) {
-      if (knownIds.has(file.id)) continue;
-      const row = await one<{ id: string }>(
-        `INSERT INTO photos (event_id, folder_id, source, original_name, mime_type, media_type, size_bytes, taken_at, sort_at,
-                             storage_file_id, storage_parent_id, face_status)
-         VALUES ($1, $2, 'storage', $3, $4, $5, $6, $7, COALESCE($7, now()), $8, $9, $10)
-         ON CONFLICT (event_id, storage_file_id) WHERE storage_file_id IS NOT NULL DO NOTHING
-         RETURNING id`,
-        [
-          eventId,
-          await folderFor(file.path, file.pathIds),
-          file.name,
-          mimeFor(file.name, file.mimeType),
-          file.mediaType,
-          file.size,
-          file.takenAt,
-          file.id,
-          file.parentId,
-          file.mediaType === "video" ? "skipped" : "pending",
-        ],
-      );
-      if (row) fresh.push({ photoId: row.id });
+// ─── storage-trash ────────────────────────────────────────────────────────
+export async function emptyOut({ connectionId, ids }: TrashJob) {
+  const conn = await loadConnection(connectionId).catch(() => null);
+  if (!conn) return; // the account was taken off the list
+  const provider = providerFor(conn);
+  for (const id of ids) {
+    try {
+      await provider.trash(id);
+    } catch (err) {
+      if (err instanceof StorageError && err.kind === "missing") continue;
+      throw err; // the whole job is tried again: binning twice does no harm
     }
-    await enqueueIngestMany(fresh);
-
-    // Originals deleted from the folder disappear from InFrame too (and their
-    // derivatives are trashed) — except ones touched since this scan started.
-    const gone = known.filter((k) => !remoteIds.has(k.storage_file_id) && k.updated_at < startedAt);
-    if (gone.length) {
-      await query("DELETE FROM photos WHERE id = ANY($1::uuid[])", [gone.map((g) => g.id)]);
-      for (const g of gone) await trashDerivatives(provider, g);
-    }
-
-    await query(
-      "UPDATE events SET sync_state = 'idle', sync_error = NULL, last_synced_at = now() WHERE id = $1",
-      [eventId],
-    );
-    await query("UPDATE storage_connections SET status = 'ok', last_error = NULL WHERE id = $1 AND status = 'error'", [
-      conn.id,
-    ]);
-    toEvent(eventId, "event:sync", { eventId, state: "idle", added: fresh.length, removed: gone.length });
-  } catch (err) {
-    if (connId) await markConnection(connId, err);
-    if (!isLastAttempt(job) && !(err instanceof StorageError)) throw err;
-    await query("UPDATE events SET sync_state = 'error', sync_error = $2 WHERE id = $1", [eventId, short(err)]);
-    toEvent(eventId, "event:sync", { eventId, state: "error", error: short(err) });
   }
 }
 
-async function syncAll() {
-  const events = await query<{ id: string }>(
-    `SELECT e.id FROM events e JOIN storage_connections c ON c.id = e.storage_connection_id
-      WHERE e.storage_folder_id IS NOT NULL AND c.status = 'ok'`,
-  );
-  for (const e of events) await enqueueSync(e.id);
+// ─── storage-check ────────────────────────────────────────────────────────
+/** An account nobody added to is still signed in to this often: MEGA closes free accounts left alone for months. */
+const LOOK_EVERY_MS = 6 * 60 * 60_000;
+/** A photo that couldn't be stored for this long gives up its copy on the server. */
+const WAIT_DAYS = 30;
 
-  // Housekeeping: uploads that failed for good more than a week ago give up their spooled copy.
+export async function checkStorage() {
+  for (const a of await poolAccounts()) {
+    if (a.status !== "ok") continue;
+    if (a.space_checked_at && Date.now() - a.space_checked_at.getTime() < LOOK_EVERY_MS) continue;
+    await refreshSpace(a).catch((err) => console.warn(`[storage] couldn't look at ${a.provider} account ${a.id}: ${short(err)}`));
+  }
+  await storeWaiting();
+
   const stale = await query<{ spool_path: string }>(
     `WITH old AS (
        SELECT id, spool_path FROM photos
-        WHERE spool_path IS NOT NULL AND status = 'failed' AND updated_at < now() - interval '7 days'
+        WHERE spool_path IS NOT NULL AND status = 'failed' AND created_at < now() - interval '${WAIT_DAYS} days'
         FOR UPDATE
      )
      UPDATE photos p SET spool_path = NULL FROM old WHERE p.id = old.id
@@ -422,9 +367,9 @@ export async function startWorkers() {
     if (serves("faces")) await boss.work<FacesJob>(Q.faces, opts, async ([job]) => detectFaces(job!));
   }
   if (serves("sync")) {
-    await boss.work<SyncJob>(Q.sync, { ...opts, pollingIntervalSeconds: 2 }, async ([job]) => syncEvent(job!));
-    await boss.work(Q.syncAll, { pollingIntervalSeconds: 30 }, async () => syncAll());
-    await boss.schedule(Q.syncAll, config.SYNC_CRON);
+    await boss.work<TrashJob>(Q.trash, { batchSize: 1, pollingIntervalSeconds: 5 }, async ([job]) => emptyOut(job!.data));
+    await boss.work(Q.storageCheck, { pollingIntervalSeconds: 30 }, async () => checkStorage());
+    await boss.schedule(Q.storageCheck, "17 * * * *");
   }
   return [...config.workerQueues];
 }

@@ -25,6 +25,8 @@ const DEFS = {
   "smtp.user": { env: config.SMTP_USER, fallback: null, type: "string" },
   "smtp.pass": { env: config.SMTP_PASS, fallback: null, type: "string", secret: true },
   "smtp.from": { env: config.MAIL_FROM, fallback: "InFrame <no-reply@localhost>", type: "string" },
+  /** How much one event may hold, unless the admin gave it its own limit. */
+  "storage.eventMaxBytes": { env: undefined, fallback: 25 * 1024 ** 3, type: "number" },
   "model.url": { env: config.MODEL_URL, fallback: null, type: "string" },
   "model.apiKey": { env: config.MODEL_API_KEY, fallback: null, type: "string", secret: true },
   "model.apiKeyHeader": { env: config.MODEL_API_KEY_HEADER, fallback: "x-api-key", type: "string" },

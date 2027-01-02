@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { addDays, chapterWords, dayMonth, inWords, KIND_LABEL, num, photosAndVideos, plural, PROVIDER_LABEL, shortDates, sinceWords, weekday, When } from "@/lib/format";
+import { addDays, chapterWords, dayMonth, inWords, KIND_LABEL, num, photosAndVideos, plural, shortDates, sinceWords, weekday, When } from "@/lib/format";
 import { useAddedBy, useEvent } from "@/lib/queries";
 import { useSocketEvent, useWatchEvent } from "@/lib/socket";
 import type { Chapter, EventDetail, Photo, PhotoDetail, PhotoPage, Story } from "@/lib/types";
@@ -15,7 +15,8 @@ import { KIND_SCENES, Scene } from "@/components/Painted";
 import { Near, PhotoRows, RowsWaiting, useGallery, usePhotoFeed, type Gallery } from "@/components/Photos";
 import { SelfieFlow } from "@/components/SelfieFlow";
 import { ShareDrawer } from "@/components/ShareDrawer";
-import { noStorageLine, StoragePendingNote, TrippinTag, TripPlanLink } from "@/components/Trippin";
+import { PAUSED_LINE, PausedNote } from "@/components/Paused";
+import { TrippinTag, TripPlanLink } from "@/components/Trippin";
 import { Avatar, Avs, Button, cx, Empty, ErrorNote, Ic, LinkButton, Note, photoSrc, Pic, Print, Tag, useTitle, Waiting } from "@/components/ui";
 import { Viewer } from "@/components/Viewer";
 
@@ -89,7 +90,7 @@ function OneEvent({ id }: { id: string }) {
       </Empty>
     );
   }
-  const bare = event.can.viewAll && event.counts.all === 0 && !event.counts.processing && event.storage.syncState !== "syncing";
+  const bare = event.can.viewAll && event.counts.all === 0 && !event.counts.processing;
   return bare ? <NothingYet event={event} /> : <EventStory event={event} visit={visit} />;
 }
 
@@ -171,7 +172,7 @@ function EventStory({ event: e, visit }: { event: EventDetail; visit: { since: s
     <>
       <EventTop event={e} when={when} mineNew={visit?.mine ?? 0} upload={upload} onInvite={canInvite ? () => setSharing(true) : undefined} onPeople={openPeople} onSelfie={() => setSelfie(true)} onMe={() => setView({ kind: "me" })} viewingMe={view.kind === "me"} />
       <div className="col" style={{ gap: 10, marginTop: 16 }}>
-        <StoragePendingNote event={e} />
+        <PausedNote event={e} />
         <Status event={e} />
       </div>
 
@@ -473,7 +474,6 @@ function EventTop({
 
 /** Anything that needs a host's eye, or is still going on. */
 function Status({ event: e }: { event: EventDetail }) {
-  const s = e.storage;
   const qc = useQueryClient();
   const { toast } = useFeedback();
   const retry = useMutation({
@@ -485,34 +485,6 @@ function Status({ event: e }: { event: EventDetail }) {
     onError: (err) => toast(errorMessage(err), "error"),
   });
   const notes: ReactNode[] = [];
-  const kept = s.provider ? PROVIDER_LABEL[s.provider] : "The storage account";
-  if (!s.pending && !s.connected && (e.isHost || e.can.upload)) {
-    notes.push(
-      <Note key="off" icon="cloud" title="New photos are paused." action={e.isOwner && <Link className="lk" to={`/events/${e.id}/settings#storage`}>Connect it again</Link>}>
-        {e.isOwner ? `${kept} is disconnected.` : `${e.owner.name}'s storage is disconnected.`}
-      </Note>,
-    );
-  } else if (e.isHost && s.status === "error") {
-    notes.push(
-      <Note key="err" icon="cloud" title="New photos are paused." action={e.isOwner && <Link className="lk" to="/settings#storage">Connect it again</Link>}>
-        {s.error ?? `${kept} needs connecting again.`}
-      </Note>,
-    );
-  } else if (e.isHost && s.syncState === "error") {
-    notes.push(
-      <Note key="sync" icon="alert" title="We couldn't look in the storage folder.">
-        {s.syncError}
-      </Note>,
-    );
-  }
-  if (e.isHost && s.syncState === "syncing") {
-    notes.push(
-      <div key="look" role="status" className="note row">
-        <span className="spin" style={{ width: 20, height: 20, color: "var(--pk)" }} />
-        Looking in {s.folderName ?? "the folder"} for new photos.
-      </div>,
-    );
-  }
   if ((e.counts.processing ?? 0) > 0) {
     notes.push(
       <div key="faces" role="status" className="note row num">
@@ -818,7 +790,7 @@ function Nobody({ view, event: e, upload, onSelfie }: { view: View; event: Event
             ? ["prints", "You haven't added any", "Yours are the ones nobody else has.", add]
             : view.kind === "folder"
               ? ["folder", "Nothing in this album yet", "Pick this album when you add photos.", add]
-              : ["prints", "No photos yet", e.storage.pending ? noStorageLine(e.isOwner, e.owner.name) : e.storage.syncState === "syncing" ? "We're bringing in the photos from the storage folder." : "They show up here as they arrive.", add];
+              : ["prints", "No photos yet", e.storage.paused ? PAUSED_LINE[e.storage.paused] : "They show up here as they arrive.", add];
   return (
     <div className="col in1" style={{ alignItems: "flex-start", padding: "44px 0", gap: 10 }}>
       <Ic n={icon} s={60} w={1.5} style={{ color: "var(--pk)" }} />
@@ -849,16 +821,8 @@ function NothingYet({ event: e }: { event: EventDetail }) {
   const [params] = useSearchParams();
   const [sharing, setSharing] = useState(params.get("share") === "1");
   const navigate = useNavigate();
-  const s = e.storage;
   const canInvite = e.isHost || Boolean(e.joinCode);
-  const kept = !s.pending && s.connected;
   const steps: { done: boolean; title: string; sub: string; go?: () => void }[] = [
-    {
-      done: kept,
-      title: kept ? `Photos go to ${s.provider ? PROVIDER_LABEL[s.provider] : "storage"}` : e.isOwner ? "Pick where photos are kept" : `${e.owner.name} picks where photos are kept`,
-      sub: kept ? (e.isOwner ? `In the folder ${s.folderName ?? "you picked"}, at full size.` : `${e.owner.name}'s folder keeps the full-size files.`) : e.isOwner ? "Your Google Drive or MEGA keeps the full-size files." : "After that, anyone can add.",
-      go: e.isOwner ? () => navigate(`/events/${e.id}/settings?connect=1#storage`) : undefined,
-    },
     {
       done: e.counts.members > 1,
       title: e.counts.members > 1 ? `${plural(e.counts.members, "person", "people")} here` : "Invite people",
@@ -905,7 +869,7 @@ function NothingYet({ event: e }: { event: EventDetail }) {
         </div>
       </section>
       <Status event={e} />
-      <h2 className="h1">{steps.filter((x) => x.done).length === 2 ? "One thing left" : "Three things and it is ready"}</h2>
+      <h2 className="h1">{steps.some((x) => x.done) ? "One thing left" : "Two things and it is ready"}</h2>
       <div className="steps3">
         {steps.map((q, i) => {
           const inner = (

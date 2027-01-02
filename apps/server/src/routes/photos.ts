@@ -10,7 +10,7 @@ import { toEvent } from "../realtime/io.js";
 import { eventAccess, ownPhotoPredicate } from "../services/access.js";
 import { DAY_SQL, galleryFilter, galleryQuery } from "../services/gallery.js";
 import { listPhotos, PHOTO_COLUMNS, PHOTO_JOINS, serializePhoto, type PhotoRow } from "../services/photos.js";
-import { eventStorage, StorageError } from "../storage/index.js";
+import { photoStorage, StorageError } from "../storage/index.js";
 import { parseId } from "./shared.js";
 import { createZipTicket } from "./media.js";
 
@@ -29,6 +29,7 @@ interface VisibleRow {
   id: string;
   event_id: string;
   uploader_id: string | null;
+  storage_connection_id: string | null;
   storage_file_id: string | null;
   thumb_file_id: string | null;
   preview_file_id: string | null;
@@ -39,7 +40,7 @@ interface VisibleRow {
 /** The subset of `ids` the user may see (with their role in each photo's event). */
 async function visiblePhotos(userId: string, ids: string[]): Promise<VisibleRow[]> {
   return query<VisibleRow>(
-    `SELECT p.id, p.event_id, p.uploader_id, p.storage_file_id, p.thumb_file_id, p.preview_file_id, p.spool_path, m.role
+    `SELECT p.id, p.event_id, p.uploader_id, p.storage_connection_id, p.storage_file_id, p.thumb_file_id, p.preview_file_id, p.spool_path, m.role
        FROM photos p
        JOIN events e ON e.id = p.event_id
        JOIN event_members m ON m.event_id = p.event_id AND m.user_id = $1
@@ -113,8 +114,7 @@ export async function photoRoutes(app: FastifyInstance) {
 
   /**
    * Hosts can delete any photo, guests only their own uploads. The file is
-   * moved to the Drive trash / MEGA rubbish bin (recoverable there), otherwise
-   * the next sync would bring it straight back.
+   * moved to the Drive trash / MEGA rubbish bin, where the super admin can still find it for a while.
    */
   app.post("/api/photos/delete", async (req) => {
     const body = parse(idsBody, req.body);
@@ -126,14 +126,10 @@ export async function photoRoutes(app: FastifyInstance) {
     const byEvent = new Map<string, VisibleRow[]>();
     for (const r of rows) byEvent.set(r.event_id, [...(byEvent.get(r.event_id) ?? []), r]);
     for (const [eventId, photos] of byEvent) {
-      let storage: Awaited<ReturnType<typeof eventStorage>> | null = null;
-      try {
-        storage = await eventStorage(eventId);
-      } catch {
-        storage = null; // storage disconnected: nothing to trash, just drop from InFrame
-      }
       for (const p of photos) {
         try {
+          // An account that isn't there any more has nothing to bin: just drop it from InFrame.
+          const storage = p.storage_connection_id ? await photoStorage(p).catch(() => null) : null;
           if (storage && p.storage_file_id) await storage.provider.trash(p.storage_file_id);
           await trashDerivatives(storage?.provider ?? null, p);
           await removeSpool(p.spool_path); // still waiting to be stored

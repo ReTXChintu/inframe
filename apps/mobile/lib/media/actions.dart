@@ -21,15 +21,15 @@ Future<void> setFavorite(List<String> ids, bool value) => api.post<dynamic>('/ap
 String countOf(Iterable<Photo> photos) => '${num0(photos.length)} ${mediaWord(photos.map((p) => p.isVideo))}';
 
 /// Asks, then deletes for everyone. Returns the ids that went.
-Future<Set<String>> deletePhotos(BuildContext context, List<Photo> photos, {String? eventName, String? storage}) async {
+Future<Set<String>> deletePhotos(BuildContext context, List<Photo> photos, {String? eventName}) async {
   final n = photos.length;
   final one = n == 1 && photos.first.isVideo ? 'video' : 'photo';
   final ok = await ask(
     context,
     title: n == 1 ? 'Delete this $one?' : 'Delete ${countOf(photos)}?',
     text: n == 1
-        ? 'It goes for everyone in ${eventName ?? 'the event'}, and the full-size file moves to the bin in ${storage ?? "the event's storage"}.'
-        : 'They go for everyone in ${eventName ?? 'the event'}, and the full-size files move to the bin in ${storage ?? "the event's storage"}.',
+        ? 'It goes for everyone in ${eventName ?? 'the event'}, and the full-size file goes too.'
+        : 'They go for everyone in ${eventName ?? 'the event'}, and the full-size files go too.',
     no: 'Keep',
     yes: 'Delete',
   );

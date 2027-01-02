@@ -128,10 +128,10 @@ export async function noticeSamples(userId: string): Promise<NoticeSamples> {
     people: event?.people ?? 0,
     days: event?.days ?? 1,
     who: event?.who?.split(" ")[0] ?? null,
-    store: "Drive",
-    used: "13.8 GB",
-    size: "15 GB",
-    room: 300,
+    store: "photo storage",
+    used: "4.6 TB",
+    size: "5 TB",
+    room: 90_000,
   };
   return Object.fromEntries(
     NOTICE_KINDS.map((k) => [k, Object.fromEntries(VOICES.map((v) => [v, words(k, v, k === "family" ? { ...facts, who: family?.name.split(" ")[0] ?? null } : facts)]))]),

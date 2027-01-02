@@ -1,5 +1,5 @@
-import type { EventDetail, ExternalLink } from "@/lib/types";
-import { Ic, LinkButton, Note, Tag } from "./ui";
+import type { ExternalLink } from "@/lib/types";
+import { Ic, Tag } from "./ui";
 
 /** "Planned in Trippin" while it's linked, "Was linked to Trippin" once it's a normal event again. */
 export function TrippinTag({ link }: { link: ExternalLink | null }) {
@@ -19,28 +19,5 @@ export function TripPlanLink({ link, className = "btn2", label = "Trip plan" }: 
       <Ic n="trip" s={20} />
       {label}
     </a>
-  );
-}
-
-/** What everyone sees while the event has nowhere to keep photos. Only the owner can fix it. */
-export const noStorageLine = (isOwner: boolean, owner: string) =>
-  isOwner ? "Pick where photos are kept, and everyone can start adding." : `Photos can be added once ${owner} picks where they're kept.`;
-
-export function StoragePendingNote({ event }: { event: EventDetail }) {
-  if (!event.storage.pending) return null;
-  return (
-    <Note
-      icon="folder"
-      tone={event.isOwner ? "sky" : undefined}
-      action={
-        event.isOwner && (
-          <LinkButton to={`/events/${event.id}/settings?connect=1#storage`} kind="sky" size="sm">
-            Pick a place
-          </LinkButton>
-        )
-      }
-    >
-      {noStorageLine(event.isOwner, event.owner.name)}
-    </Note>
   );
 }

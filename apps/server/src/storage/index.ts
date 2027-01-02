@@ -10,7 +10,8 @@ import { META_FOLDER, StorageError, type ProviderName, type StorageProvider } fr
 
 export interface ConnectionRow {
   id: string;
-  user_id: string;
+  /** The super admin who connected it. */
+  added_by: string | null;
   provider: ProviderName;
   account_label: string;
   secret: string;
@@ -24,7 +25,7 @@ export function providerFor(conn: ConnectionRow): StorageProvider {
     return new GoogleDriveProvider(refreshToken);
   }
   if (conn.provider === "memory") {
-    if (!config.devMemoryStorage) throw new StorageError("Development memory storage is disabled on this server.", true);
+    if (!config.devMemoryStorage) throw new StorageError("Development memory storage is disabled on this server.", "broken");
     return new MemoryProvider();
   }
   return new MegaProvider(conn.id, decryptJson<MegaCredentials>(conn.secret));
@@ -36,27 +37,22 @@ export async function loadConnection(id: string): Promise<ConnectionRow> {
   return conn;
 }
 
-/** The provider an event stores its photos in, plus the root folder id. */
-export async function eventStorage(eventId: string): Promise<{ provider: StorageProvider; folderId: string; conn: ConnectionRow }> {
-  const row = await one<ConnectionRow & { storage_folder_id: string | null }>(
-    `SELECT c.*, e.storage_folder_id
-       FROM events e JOIN storage_connections c ON c.id = e.storage_connection_id
-      WHERE e.id = $1`,
-    [eventId],
-  );
-  if (!row || !row.storage_folder_id) {
-    throw new StorageError("This event has no storage folder connected. The owner can set one in event settings.");
-  }
-  return { provider: providerFor(row), folderId: row.storage_folder_id, conn: row };
+/** Where this photo is kept. */
+export async function photoStorage(photo: { storage_connection_id: string | null }): Promise<{ provider: StorageProvider; conn: ConnectionRow }> {
+  const conn = photo.storage_connection_id
+    ? await one<ConnectionRow>("SELECT * FROM storage_connections WHERE id = $1", [photo.storage_connection_id])
+    : undefined;
+  if (!conn) throw new StorageError("The account that kept this photo isn't connected any more.", "missing");
+  return { provider: providerFor(conn), conn };
 }
 
-/** Record that a connection stopped working so the UI can prompt a reconnect. */
+/** Record that an account refuses our sign-in, so the super admin can renew it. */
 export async function markConnection(connId: string, err: unknown) {
   if (err instanceof StorageError && err.connectionBroken) {
-    await query("UPDATE storage_connections SET status = 'error', last_error = $2, updated_at = now() WHERE id = $1", [
-      connId,
-      err.message,
-    ]);
+    await query(
+      "UPDATE storage_connections SET status = 'error', last_error = $2, updated_at = now() WHERE id = $1 AND status <> 'error'",
+      [connId, err.message],
+    );
   }
 }
 

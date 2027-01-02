@@ -1,7 +1,6 @@
 import { Storage, type MutableFile } from "megajs";
 import type { Readable } from "node:stream";
-import { mediaTypeOf } from "../lib/images.js";
-import { META_FOLDER, StorageError, type ByteRange, type FolderRef, type RemoteFile, type StorageProvider } from "./types.js";
+import { StorageError, type ByteRange, type FolderRef, type StorageProvider } from "./types.js";
 
 export interface MegaCredentials {
   email: string;
@@ -15,13 +14,14 @@ const sessions = new Map<string, { storage: Promise<Storage>; at: number }>();
 
 function login({ email, password }: MegaCredentials): Promise<Storage> {
   return new Storage({ email, password, keepalive: false, userAgent: "InFrame/0.1" }).ready.catch((err: Error) => {
-    // MEGA API codes: -26 EMFAREQUIRED (2FA on), -9 ENOENT (wrong email/password).
-    const msg = /EMFAREQUIRED|-26\b|second factor/i.test(err.message)
-      ? "This MEGA account uses two-factor login, which InFrame can't keep signed in."
-      : /ENOENT|EKEY|-9\b|incorrect/i.test(err.message)
-        ? "MEGA rejected that email or password."
-        : `Couldn't sign in to MEGA: ${err.message}`;
-    throw new StorageError(msg, true);
+    // MEGA API codes: -26 EMFAREQUIRED (2FA on), -9 ENOENT (wrong email/password), -16 EBLOCKED (suspended).
+    if (/EMFAREQUIRED|-26\b|second factor/i.test(err.message)) {
+      throw new StorageError("This MEGA account uses two-factor login, which InFrame can't keep signed in.", "broken");
+    }
+    if (/ENOENT|EKEY|-9\b|incorrect/i.test(err.message)) throw new StorageError("MEGA rejected that email or password.", "broken");
+    if (/EBLOCKED|-16\b/.test(err.message)) throw new StorageError("MEGA has blocked this account.", "broken");
+    // Anything else (no network, MEGA busy) passes by itself.
+    throw new StorageError(`Couldn't reach MEGA: ${err.message}`);
   });
 }
 
@@ -35,14 +35,6 @@ export function forgetMegaSession(connectionId: string) {
   const entry = sessions.get(connectionId);
   sessions.delete(connectionId);
   entry?.storage.then((s) => s.close()).catch(() => {});
-}
-
-/** Parses https://mega.nz/folder/<handle>#<key> (and the legacy #F!handle!key form). */
-export function parseMegaHandle(input: string): string | null {
-  const s = input.trim();
-  const m = s.match(/mega\.(?:nz|co\.nz|io)\/(?:folder|file)\/([\w-]{8})/) ?? s.match(/#F?!([\w-]{8})!/);
-  if (m) return m[1]!;
-  return /^[\w-]{8}$/.test(s) ? s : null;
 }
 
 const call = <T>(fn: (cb: (err: Error | null, value?: T) => void) => void) =>
@@ -76,8 +68,21 @@ export class MegaProvider implements StorageProvider {
   private async node(id: string, fresh = false): Promise<MutableFile> {
     const storage = await this.storage(fresh);
     const node = storage.files[id] ?? (fresh ? undefined : (await this.storage(true)).files[id]);
-    if (!node) throw new StorageError("That MEGA file or folder isn't in the connected account (or was deleted).");
+    if (!node) throw new StorageError("That MEGA file or folder isn't in the connected account (or was deleted).", "missing");
     return node;
+  }
+
+  /** MEGA's refusals in our words. An expired session is dropped, so the retry signs in again. */
+  private async writing<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (err) {
+      if (err instanceof StorageError) throw err;
+      const message = (err as Error)?.message ?? String(err);
+      if (/EOVERQUOTA|EGOINGOVERQUOTA/.test(message)) throw new StorageError("That MEGA account is full.", "full");
+      if (/ESID/.test(message)) forgetMegaSession(this.connectionId);
+      throw new StorageError(`MEGA didn't take it: ${message}`);
+    }
   }
 
   private async folderRef(node: MutableFile): Promise<FolderRef> {
@@ -89,62 +94,16 @@ export class MegaProvider implements StorageProvider {
     return info.spaceTotal > 0 ? { used: info.spaceUsed, total: info.spaceTotal } : null;
   }
 
-  async resolveFolder(input: string): Promise<FolderRef> {
-    const storage = await this.storage(true);
-    const handle = parseMegaHandle(input);
-    let node: MutableFile | undefined;
-    if (handle) node = storage.files[handle];
-    // Also accept a plain path inside the account, like "Trips/Goa 2026".
-    else if (input.trim()) node = storage.root.navigate(input.trim().replace(/^\/+|\/+$/g, "").split("/"));
-    if (!node) {
-      throw new StorageError(
-        handle
-          ? "That MEGA folder isn't in the connected account. Use a folder that belongs to it."
-          : "Couldn't find that folder in MEGA. Paste the folder's link, or its path like Trips/Goa.",
-      );
-    }
-    if (!node.directory) throw new StorageError("That MEGA link points to a file, not a folder.");
-    return this.folderRef(node);
-  }
-
   async createFolder(name: string, parentId?: string): Promise<FolderRef> {
     const storage = await this.storage();
     const parent = parentId ? await this.node(parentId) : storage.root;
-    return this.folderRef(await parent.mkdir(name));
+    return this.folderRef(await this.writing(() => parent.mkdir(name)));
   }
 
   async ensureSubfolder(parentId: string, name: string): Promise<string> {
     const parent = await this.node(parentId);
     const existing = parent.children?.find((c) => c.directory && c.name === name);
-    return existing?.nodeId ?? (await parent.mkdir(name)).nodeId!;
-  }
-
-  async listMedia(folderId: string): Promise<RemoteFile[]> {
-    const root = await this.node(folderId, true);
-    const out: RemoteFile[] = [];
-    const walk = (dir: MutableFile, path: string[], pathIds: string[]) => {
-      for (const child of dir.children ?? []) {
-        const mediaType = child.directory ? null : mediaTypeOf(child.name ?? "");
-        if (child.directory) {
-          if (child.name === META_FOLDER) continue;
-          if (path.length < 6) walk(child, [...path, child.name ?? "Folder"], [...pathIds, child.nodeId ?? ""]);
-        } else if (child.nodeId && mediaType) {
-          out.push({
-            id: child.nodeId,
-            name: child.name ?? "photo",
-            mimeType: null,
-            mediaType,
-            size: child.size ?? null,
-            parentId: dir.nodeId!,
-            path,
-            pathIds,
-            takenAt: null,
-          });
-        }
-      }
-    };
-    walk(root, [], []);
-    return out;
+    return existing?.nodeId ?? (await this.writing(() => parent.mkdir(name))).nodeId!;
   }
 
   async upload(folderId: string, name: string, _mimeType: string, data: Buffer): Promise<string> {
@@ -153,13 +112,13 @@ export class MegaProvider implements StorageProvider {
     // uploads that fit in one chunk. Hand it a copy, or the caller's bytes — which we
     // keep in the thumbnail cache and pass on to face detection — become ciphertext.
     const copy = Buffer.from(data);
-    const file = await call<MutableFile>((cb) => folder.upload({ name, size: copy.length }, copy, cb));
+    const file = await this.writing(() => call<MutableFile>((cb) => folder.upload({ name, size: copy.length }, copy, cb)));
     return file.nodeId!;
   }
 
   async uploadStream(folderId: string, name: string, _mimeType: string, stream: Readable, size: number): Promise<string> {
     const folder = await this.node(folderId);
-    return new Promise<string>((resolve, reject) => {
+    return this.writing(() => new Promise<string>((resolve, reject) => {
       // Without a source buffer, megajs returns a writable that encrypts and uploads as data arrives.
       const upload = folder.upload({ name, size }, undefined, (err, file) => (err ? reject(err) : resolve(file.nodeId!)));
       stream.once("error", (err) => {
@@ -168,7 +127,7 @@ export class MegaProvider implements StorageProvider {
       });
       upload.once("error", reject);
       stream.pipe(upload);
-    });
+    }));
   }
 
   async putFile(folderId: string, name: string, mimeType: string, data: Buffer): Promise<string> {

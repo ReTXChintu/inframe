@@ -148,7 +148,7 @@ function Room({ photos, photo, index, from, total, onIndex, onClose, onNeedMore,
               photo.originalUrl ? (
                 <video src={photo.originalUrl} poster={large ?? undefined} controls playsInline preload="metadata" className="max-h-full max-w-full" style={{ background: "#000", borderRadius: 6 }} />
               ) : (
-                <p style={{ fontSize: 16 }}>This video is still on its way to the event's storage. It plays here once it's there.</p>
+                <p style={{ fontSize: 16 }}>This video is still being saved. It plays here once that's done.</p>
               )
             ) : large ? (
               <>

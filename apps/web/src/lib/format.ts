@@ -43,7 +43,7 @@ export const initials = (name: string) =>
 
 export function formatBytes(n: number | null | undefined): string {
   if (!n) return "—";
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   let v = n;
   while (v >= 1024 && i < units.length - 1) {

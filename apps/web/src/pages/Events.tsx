@@ -113,11 +113,7 @@ function Hero({ e }: { e: EventSummary }) {
         ? `${photosAndVideos(e.photoCount - e.videoCount, e.videoCount)}${live ? " so far" : ""}, from ${plural(e.memberCount, "person", "people")}.`
         : "No photos yet. Whoever adds the first one starts the story.";
   const cta =
-    e.storagePending && e.role === "owner" ? (
-      <LinkButton kind="hero" to={`${to}/settings?connect=1#storage`} style={big}>
-        Pick where photos are kept
-      </LinkButton>
-    ) : e.myCount > 0 ? (
+    e.myCount > 0 ? (
       <LinkButton kind="hero" to={`${to}?view=me`} style={big}>
         See the {num(e.myCount)} of you
       </LinkButton>
@@ -154,7 +150,7 @@ function Hero({ e }: { e: EventSummary }) {
           </p>
           <div className="row wrap" style={{ marginTop: 8 }}>
             {cta}
-            {live && !e.storagePending && (
+            {live && (
               <LinkButton kind="heroSoft" icon="plus" to={`${to}/upload`} style={{ minHeight: 52 }}>
                 Add photos
               </LinkButton>
@@ -287,20 +283,10 @@ function AheadCard({ e }: { e: EventSummary }) {
         </span>
         <span className="num">{longDay(when.start!, when.day)}</span>
       </Link>
-      {e.storagePending && e.role === "owner" ? (
-        <Link to={`/events/${e.id}/settings?connect=1#storage`} className="row sb" style={{ minHeight: 48, background: "var(--at)", color: "var(--a)", borderRadius: 14, padding: "0 14px", fontWeight: 700, marginTop: 12 }}>
-          <span className="row" style={{ gap: 9 }}>
-            <Ic n="folder" s={20} />
-            Pick where photos are kept
-          </span>
-          <Ic n="next" s={18} />
-        </Link>
-      ) : (
-        <span className="row wrap" style={{ fontWeight: 600, minHeight: 48, gap: 8 }}>
-          {plural(e.memberCount, "person", "people")} {e.memberCount === 1 ? "so far" : "in it"}
-          <TrippinTag link={e.external} />
-        </span>
-      )}
+      <span className="row wrap" style={{ fontWeight: 600, minHeight: 48, gap: 8 }}>
+        {plural(e.memberCount, "person", "people")} {e.memberCount === 1 ? "so far" : "in it"}
+        <TrippinTag link={e.external} />
+      </span>
     </section>
   );
 }
@@ -398,7 +384,6 @@ function EventRow({ e }: { e: EventSummary }) {
         {(e.newCount > 0 || e.role !== "member" || e.external) && (
           <span className="row wrap" style={{ gap: 6 }}>
             {e.newCount > 0 && <Tag>{num(e.newCount)} new</Tag>}
-            {e.storagePending && e.role === "owner" && <Tag>Pick where photos are kept</Tag>}
             {e.role !== "member" && <Tag quiet>{ROLE_LABEL[e.role]}</Tag>}
             <TrippinTag link={e.external} />
           </span>

@@ -47,7 +47,7 @@ export function NewAlbum({ eventId, onMade }: { eventId: string; onMade: (f: Fol
         open={open}
         title="New album"
         start=""
-        hint="Photos added to it go into a folder with this name in the event's storage."
+        hint="Pick it when you add photos, and they land here."
         onClose={() => setOpen(false)}
         save={async (name) => {
           const { folder } = await api<{ folder: Folder }>(`/api/events/${eventId}/folders`, { body: { name } });
@@ -89,7 +89,7 @@ export function AlbumActions({ folder, eventId, onDeleted }: { folder: Folder; e
         onClick={async () => {
           const ok = await confirm({
             title: `Delete the album ${folder.name}?`,
-            body: "The photos stay in the event, under Everyone. Nothing is deleted from storage.",
+            body: "The photos stay in the event, under Everyone. Nothing is deleted.",
             confirmLabel: "Delete album",
             cancelLabel: "Keep",
             danger: true,

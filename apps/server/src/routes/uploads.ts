@@ -11,14 +11,15 @@ import { AppError, badRequest, forbidden, parse, unauthorized } from "../lib/err
 import { mediaTypeOf, mimeFor } from "../lib/images.js";
 import { ensureSpool, newSpoolPath, removeSpool } from "../lib/spool.js";
 import { enqueueIngest } from "../jobs/queue.js";
-import { eventAccess, guestLimitError, guestLimits, guestUsage, storagePendingError } from "../services/access.js";
+import { eventAccess, guestLimitError, guestLimits, guestUsage, eventFullError, storagePausedError } from "../services/access.js";
+import { eventBytes, eventMaxBytes, poolPaused } from "../storage/pool.js";
 import { serializePhoto, type PhotoRow } from "../services/photos.js";
 import { parseId } from "./shared.js";
 
 /*
  * Uploads land on the server first: the file is streamed to the spool and
  * queued, and the request answers as soon as the bytes are in. A worker
- * process then stores it in the event's Drive/MEGA folder, makes previews
+ * process then stores it in Drive/MEGA (storage/pool.ts), makes previews
  * and (for photos) scans faces. The phone or browser only has to deliver the
  * bytes — it doesn't wait for storage or face matching.
  */
@@ -122,7 +123,12 @@ export async function uploadRoutes(app: FastifyInstance) {
     const access = await eventAccess(eventId, user.id);
     if (!access.canUpload) throw forbidden("Only the hosts can add photos to this event.");
     // Refused before a single byte is read: there's nowhere to put it yet.
-    if (!access.event.storage_folder_id || !access.event.storage_connection_id) throw storagePendingError(access.isOwner);
+    const paused = await poolPaused();
+    if (paused) throw storagePausedError(paused);
+    const eventMax = eventMaxBytes(access.event);
+    const eventUsed = await eventBytes(eventId);
+    const noRoom = eventFullError(eventMax, eventUsed, 0);
+    if (noRoom) throw noRoom;
     const q = parse(
       z.object({
         folderId: z.string().uuid().optional(),
@@ -171,12 +177,10 @@ export async function uploadRoutes(app: FastifyInstance) {
       const mb = mediaType === "video" ? config.MAX_VIDEO_MB : config.MAX_UPLOAD_MB;
       throw new AppError(413, "too_large", `${name} is larger than ${mb} MB.`);
     }
-    if (limits && used) {
-      const refused = guestLimitError(limits, used, size);
-      if (refused) {
-        await removeSpool(spool);
-        throw refused;
-      }
+    const refused = eventFullError(eventMax, eventUsed, size) ?? (limits && used ? guestLimitError(limits, used, size) : null);
+    if (refused) {
+      await removeSpool(spool);
+      throw refused;
     }
 
     const row = await one<PhotoRow>(

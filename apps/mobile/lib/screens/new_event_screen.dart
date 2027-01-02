@@ -9,7 +9,7 @@ import '../widgets/storage.dart';
 
 const eventKinds = [('trip', 'Trip'), ('wedding', 'Wedding'), ('party', 'Party'), ('other', 'Something else')];
 
-/// A name and a kind, the dates, a place for the photos. Pops with the new event's id.
+/// A name and a kind, then the dates. Pops with the new event's id.
 class NewEventScreen extends StatefulWidget {
   const NewEventScreen({super.key});
 
@@ -22,7 +22,6 @@ class _NewEventScreenState extends State<NewEventScreen> {
   int _step = 1;
   String _kind = 'trip';
   DateTime? _from, _to;
-  StorageChoice _store = const StorageChoice();
   bool _busy = false;
   String? _error, _nameError;
 
@@ -36,7 +35,7 @@ class _NewEventScreenState extends State<NewEventScreen> {
 
   void _next() {
     if (!_named) return say(context, 'Give it a name first');
-    if (_step < 3) {
+    if (_step < 2) {
       FocusScope.of(context).unfocus();
       setState(() => _step++);
     } else {
@@ -50,7 +49,6 @@ class _NewEventScreenState extends State<NewEventScreen> {
   }
 
   Future<void> _create() async {
-    if (_store.connectionId != null && !_store.ready) return say(context, 'Paste the folder link first');
     setState(() {
       _busy = true;
       _error = null;
@@ -63,7 +61,6 @@ class _NewEventScreenState extends State<NewEventScreen> {
         'kind': _kind,
         'startsOn': _from == null ? null : isoDay(_from!),
         'endsOn': to == null ? null : isoDay(to),
-        if (_store.ready) 'storage': _store.toJson(),
       });
       if (!mounted) return;
       say(context, '$name is ready. Invite people next');
@@ -94,10 +91,10 @@ class _NewEventScreenState extends State<NewEventScreen> {
           under: Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
             child: Semantics(
-              label: 'Step $_step of 3',
+              label: 'Step $_step of 2',
               child: Row(
                 children: [
-                  for (var i = 1; i <= 3; i++) ...[
+                  for (var i = 1; i <= 2; i++) ...[
                     if (i > 1) const SizedBox(width: 5),
                     Expanded(
                       child: AnimatedContainer(
@@ -118,11 +115,7 @@ class _NewEventScreenState extends State<NewEventScreen> {
                 if (_step > 1) ...[Btn('Back', kind: BtnKind.soft, onTap: _back), const SizedBox(width: 10)],
                 Expanded(
                   child: Btn(
-                    switch (_step) {
-                      1 => 'Next: dates',
-                      2 => _from == null ? 'Skip dates' : 'Next: where photos go',
-                      _ => _store.connectionId != null ? 'Create event' : 'Create it, pick later',
-                    },
+                    _step == 1 ? 'Next: dates' : (_from == null ? 'Create it without dates' : 'Create event'),
                     off: !_named,
                     busy: _busy,
                     onTap: _next,
@@ -165,7 +158,6 @@ class _NewEventScreenState extends State<NewEventScreen> {
   }
 
   Widget _part(BuildContext context) {
-    final c = context.ds;
     switch (_step) {
       case 1:
         return SheetBody(gap: 18, [
@@ -198,8 +190,9 @@ class _NewEventScreenState extends State<NewEventScreen> {
               ),
           ]),
         ]);
-      case 2:
+      default:
         return SheetBody(gap: 10, [
+          if (_error != null) Problem(_error!),
           Heading('When is it?', size: 21, sub: RangeCalendar.hint(_from, _to)),
           RangeCalendar(
             from: _from,
@@ -220,17 +213,6 @@ class _NewEventScreenState extends State<NewEventScreen> {
                 }),
               ),
             ),
-        ]);
-      default:
-        return SheetBody(gap: 10, [
-          const Heading(
-            'Where should photos be kept?',
-            size: 21,
-            sub: 'In your own account, at full size. You can also pick this later, before anyone adds photos.',
-          ),
-          if (_error != null) Problem(_error!),
-          StoragePicker(newFolderName: _name.text, start: _store, onChanged: (s) => mounted ? setState(() => _store = s) : null),
-          Text('Small previews go in a hidden folder next to them, so the album stays quick.', style: c.subText),
         ]);
     }
   }

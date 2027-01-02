@@ -78,7 +78,6 @@ const schema = z.object({
   WORKER_QUEUES: z.string().default("store,faces,sync"),
   /** Also run the workers inside the API process (single-process setups). Default: separate `worker` process. */
   RUN_WORKERS_IN_API: bool,
-  SYNC_CRON: z.string().default("*/15 * * * *"),
   MAX_UPLOAD_MB: z.coerce.number().int().positive().default(50),
   MAX_VIDEO_MB: z.coerce.number().int().positive().default(4096),
   /**

@@ -338,14 +338,14 @@ describe("a session from the identity server works everywhere", () => {
     assert.equal(issued.statusCode, 200);
     assert.equal(issued.json().expiresInSeconds, 24 * 60 * 60);
 
-    // The ticket gets past authentication: the next check is the event's storage folder.
+    // The ticket gets past authentication: the next check is whether there's anywhere to keep it.
     const upload = await app.inject({
       method: "POST",
       url: `/api/events/${eventId}/photos`,
       headers: { "x-upload-ticket": issued.json().ticket },
     });
     assert.equal(upload.statusCode, 409);
-    assert.match(upload.json().message, /Connect a folder/);
+    assert.match(upload.json().message, /connect a place to keep them/);
     const forged = await app.inject({
       method: "POST",
       url: `/api/events/${eventId}/photos`,

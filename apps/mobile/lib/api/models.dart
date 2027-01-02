@@ -112,10 +112,6 @@ class EventSummary {
   /// The biggest there is: older servers only have the square one.
   String? get coverUrl => _s(j['coverLargeUrl']) ?? _s(j['coverUrl']);
   ExternalLink? get external => ExternalLink.from(j['external']);
-  /// No storage folder picked yet (events created from Trippin start like this).
-  bool get storagePending => _b(j['storagePending']);
-  /// Whose storage keeps it: `gdrive`, `mega`.
-  String? get provider => _s(j['provider']);
   /// Of [photoCount], which counts everything.
   int get videoCount => _i(j['videoCount']);
   /// Added by others since you last opened it, and how many of those you're in.
@@ -165,13 +161,14 @@ class EventDetail {
   /// The biggest there is: older servers only have the square one.
   String? get coverUrl => _s(j['coverLargeUrl']) ?? _s(j['coverUrl']);
   Map<String, dynamic> get storage => _m(j['storage']);
+  /// New photos can be added. The same for every event: they share InFrame's own storage.
   bool get storageConnected => _b(storage['connected']);
-  /// No storage folder picked yet: uploads wait until the owner connects one.
-  bool get storagePending => _b(storage['pending']);
+  /// Why not: `setup`, `full` or `broken`.
+  String? get storagePaused => _s(storage['paused']);
+  /// For hosts: how much of what the event may hold is used.
+  int? get storageUsed => _in(storage['usedBytes']);
+  int? get storageMax => _in(storage['maxBytes']);
   ExternalLink? get external => ExternalLink.from(j['external']);
-  String? get storageProvider => _s(storage['provider']);
-  String? get storageFolderName => _s(storage['folderName']);
-  String get syncState => _s(storage['syncState']) ?? 'idle';
   Map<String, dynamic> get counts => _m(j['counts']);
   int? count(String key) => _in(counts[key]);
   List<Folder> get folders => _l(j['folders']).map(Folder.new).toList();
@@ -393,14 +390,51 @@ class EventPreview {
   int get photoCount => _i(j['photoCount']);
 }
 
-class Connection {
-  Connection(this.j);
+/// One of the accounts everyone's photos are kept in. Only the super admin sees them.
+class StorageAccount {
+  StorageAccount(this.j);
   final Map<String, dynamic> j;
   String get id => j['id'] as String;
   String get provider => _s(j['provider']) ?? '';
-  String get accountLabel => _s(j['accountLabel']) ?? '';
-  bool get broken => j['status'] == 'error';
-  String? get lastError => _s(j['lastError']);
-  int get eventCount => _i(j['eventCount']);
+  String get label => _s(j['label']) ?? '';
+  /// `filling` (new photos go here now), `waiting`, `full` or `broken`.
+  String get state => _s(j['state']) ?? 'waiting';
+  bool get broken => state == 'broken';
+  String? get error => _s(j['error']);
+  /// It holds photos, so its place in the order is fixed.
+  bool get locked => _b(j['locked']);
+  int get photos => _i(j['photos']);
+  int get keptBytes => _i(j['keptBytes']);
+  int? get maxBytes => _in(j['maxBytes']);
+  int? get usedBytes => _in(j['usedBytes']);
+  int? get totalBytes => _in(j['totalBytes']);
+  /// Null: no limit known.
+  int? get roomBytes => _in(j['roomBytes']);
+  int? get sizeBytes => _in(j['sizeBytes']);
+  double? get fill => sizeBytes == null || sizeBytes! <= 0 || roomBytes == null ? null : (1 - roomBytes! / sizeBytes!).clamp(0.0, 1.0).toDouble();
   String get providerLabel => const {'gdrive': 'Google Drive', 'mega': 'MEGA', 'memory': 'Dev memory storage'}[provider] ?? provider;
+}
+
+/// How much of its room one event uses.
+class EventRoom {
+  EventRoom(this.j);
+  final Map<String, dynamic> j;
+  String get id => j['id'] as String;
+  String get name => _s(j['name']) ?? '';
+  String get owner => _s(j['owner']) ?? '';
+  int get photos => _i(j['photos']);
+  int get bytes => _i(j['bytes']);
+  /// Its own limit; null = the usual one.
+  int? get maxBytes => _in(j['maxBytes']);
+}
+
+class StorageOverview {
+  StorageOverview(this.j);
+  final Map<String, dynamic> j;
+  List<StorageAccount> get accounts => _l(j['accounts']).map(StorageAccount.new).toList();
+  List<EventRoom> get events => _l(j['events']).map(EventRoom.new).toList();
+  String? get paused => _s(j['paused']);
+  int get waitingPhotos => _i(j['waitingPhotos']);
+  bool get googleEnabled => _b(j['googleEnabled']);
+  int get eventMaxBytes => _i(j['eventMaxBytes']);
 }

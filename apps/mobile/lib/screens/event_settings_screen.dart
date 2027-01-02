@@ -146,21 +146,12 @@ class _EventSettingsScreenState extends State<EventSettingsScreen> {
     if (mounted) say(context, 'Album removed. Its photos stay');
   }
 
-  Future<void> _store() async {
-    final e = _event.data!;
-    if (await openStore(context, eventId: e.id, eventName: e.name, event: e)) {
-      unawaited(_event.load());
-      changes.bump();
-    }
-  }
-
   Future<void> _end() async {
     final e = _event.data!, me = context.read<Session>().me?.user.id;
-    final place = e.storageProvider == null ? 'own storage' : providerNames[e.storageProvider] ?? 'own storage';
     final sure = await ask(
       context,
       title: e.isOwner ? 'Delete ${e.name}?' : 'Leave ${e.name}?',
-      text: e.isOwner ? 'It goes for everyone, along with its albums and the faces found in it. The photos in your $place stay.' : 'You stop seeing its photos. The ones you added stay.',
+      text: e.isOwner ? 'It goes for everyone, along with its photos, its albums and the faces found in it. Save the ones you want first.' : 'You stop seeing its photos. The ones you added stay.',
       no: e.isOwner ? 'Keep it' : 'Stay',
       yes: e.isOwner ? 'Delete' : 'Leave',
     );
@@ -194,7 +185,7 @@ class _EventSettingsScreenState extends State<EventSettingsScreen> {
     final left = [
       if (e.isHost) _guests(context, e) else if (e.guestAllowance != null && allowanceText(e.guestAllowance!) != null) GuestAllowanceCard(e.guestAllowance!),
       if (e.isHost) _albums(context, e),
-      if (e.isHost) _storage(context, e),
+      if (e.storageUsed != null && e.storageMax != null) _room(context, e),
     ];
     final people = _people(context, e);
     final end = Btn(e.isOwner ? 'Delete this event' : 'Leave this event', kind: BtnKind.soft, color: context.ds.bad, onTap: _end);
@@ -363,26 +354,30 @@ class _EventSettingsScreenState extends State<EventSettingsScreen> {
     ),
   );
 
-  Widget _storage(BuildContext context, EventDetail e) {
-    final c = context.ds, name = providerNames[e.storageProvider], none = e.storagePending || name == null;
+  /// Hosts see how full the event is. Where its photos are kept isn't theirs to worry about.
+  Widget _room(BuildContext context, EventDetail e) {
+    final c = context.ds, used = e.storageUsed!, max = e.storageMax!, part = used / max;
     return _part(
-      'Where photos are kept',
-      LineCard([
-        Line(
-          lead: Disc(Ic.cloud, fill: none || !e.storageConnected ? c.soft : null, ink: none || !e.storageConnected ? c.sub : null),
-          title: none
-              ? 'Not picked yet'
-              : e.storageConnected
-              ? name
-              : '$name is disconnected',
-          sub: none || !e.storageConnected
-              ? (e.isOwner ? 'Nobody can add photos until you ${none ? 'pick a place' : 'connect it again'}' : 'Only ${e.ownerFirst} can pick a place')
-              : 'Folder: ${e.storageFolderName ?? 'InFrame'}',
-          minHeight: 66,
-          trail: e.isOwner ? DsIcon(Ic.next, size: 18, color: c.sub) : null,
-          onTap: e.isOwner ? _store : null,
+      'Room for photos',
+      Card1(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('${used > 0 ? formatBytes(used) : 'Nothing'} of ${formatBytes(max)} used', style: c.t(15.5, w: FontWeight.w700)),
+            const SizedBox(height: 10),
+            FillBar(part, height: 8),
+            const SizedBox(height: 10),
+            Text(
+              !e.storageConnected
+                  ? 'New photos are paused. ${pausedLine(e.storagePaused)}'
+                  : part >= .9
+                  ? "It's nearly full. Whoever runs this InFrame can give it more room."
+                  : 'InFrame keeps every photo and video at full size.',
+              style: c.subText,
+            ),
+          ],
         ),
-      ]),
+      ),
     );
   }
 }

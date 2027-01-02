@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { copyText } from "@/lib/clipboard";
 import { num } from "@/lib/format";
 import type { AdminSettings, SettingKey } from "@/lib/types";
+import { PhotoStorage } from "@/components/PhotoStorage";
 import { errorMessage, useFeedback } from "@/components/feedback";
 import { Button, ErrorNote, Ic, PasswordField, SwitchLine, Tag, TextField, useTitle, Waiting } from "@/components/ui";
 
@@ -69,6 +70,7 @@ function Content() {
       ) : (
         !overview.error && <Waiting heights={[90]} label="Counting" />
       )}
+      <PhotoStorage />
       {settings.data ? (
         <div className="g3">
           <Model data={settings.data} />
@@ -137,7 +139,7 @@ function useSection(data: AdminSettings, keys: SettingKey[]) {
     mutationFn: (body: Record<string, unknown>) => api<AdminSettings>("/api/admin/settings", { method: "PUT", body }),
     onSuccess: (next) => {
       qc.setQueryData(["admin-settings"], next);
-      qc.invalidateQueries({ queryKey: ["connections"] });
+      qc.invalidateQueries({ queryKey: ["admin-storage"] });
       setFields({});
       toast("Saved. It works from now on.");
     },
@@ -282,7 +284,7 @@ function Google({ data }: { data: AdminSettings }) {
   const { text, set, fields } = section;
   const s = data.settings;
   return (
-    <SectionCard title="Google Drive" sub="Lets hosts keep photos in their own Drive. It isn't used for signing in." on={s["google.clientId"].set && s["google.clientSecret"].set} section={section}>
+    <SectionCard title="Google Drive" sub="What you need before adding a Google Drive above. It isn't used for signing in." on={s["google.clientId"].set && s["google.clientSecret"].set} section={section}>
       <TextField label="Client ID" placeholder="1234-abc.apps.googleusercontent.com" value={text("google.clientId")} onChange={(e) => set("google.clientId", e.target.value)} error={fields["google.clientId"]} hint={from(s["google.clientId"])} autoComplete="off" />
       <PasswordField
         label="Client secret"
@@ -318,10 +320,13 @@ function Google({ data }: { data: AdminSettings }) {
           <li>
             In the Google Cloud console, turn on the <b>Google Drive API</b>.
           </li>
-          <li>Set up the OAuth consent screen. While it's in Testing, add your Google accounts as test users.</li>
+          <li>
+            Set up the OAuth consent screen for <b>External</b> users, then press <b>Publish app</b>. Left in Testing, Google signs InFrame out every 7 days.
+          </li>
           <li>
             Under Credentials, make an <b>OAuth client ID</b> for a web application, and give it the return address above.
           </li>
+          <li>Save both here. Then press Google Drive under Photo storage, once for each account.</li>
         </ol>
       </details>
       <Actions section={section} />

@@ -9,13 +9,12 @@ import '../state/loaded.dart';
 import '../state/prefs.dart';
 import '../state/session.dart';
 import '../theme.dart';
-import '../util/format.dart';
 import '../widgets/ds/ds.dart';
-import '../widgets/storage.dart';
 import '../widgets/update_banner.dart';
 import 'notifications_screen.dart';
+import 'photo_storage_screen.dart';
 
-/// You: your name, how the app looks, where your photos go, and the way out.
+/// You: your name, how the app looks, the phone's own choices, and the way out.
 class MeScreen extends StatefulWidget {
   const MeScreen({super.key});
 
@@ -24,18 +23,16 @@ class MeScreen extends StatefulWidget {
 }
 
 class _MeScreenState extends State<MeScreen> {
-  final _accounts = Accounts();
   late final _notices = Loaded<NoticePrefs>(keepAs: 'notices', fetch: () => api.get<Map<String, dynamic>>('/api/me/notifications'), parse: NoticePrefs.new)..load();
 
   @override
   void dispose() {
-    _accounts.dispose();
     _notices.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    await Future.wait([context.read<Session>().reloadMe(), _accounts.load(), _notices.load()]);
+    await Future.wait([context.read<Session>().reloadMe(), _notices.load()]);
   }
 
   Future<void> _rename(User u) async {
@@ -49,32 +46,6 @@ class _MeScreenState extends State<MeScreen> {
     } on ApiException catch (e) {
       if (mounted) say(context, e.message);
     }
-  }
-
-  Future<void> _disconnect(Connection a) async {
-    final sure = await ask(
-      context,
-      title: 'Disconnect ${a.providerLabel}?',
-      text: a.eventCount > 0
-          ? '${plural(a.eventCount, 'event')} will stop taking new photos until you connect it again. Photos already there stay.'
-          : 'InFrame forgets this account. Photos already there stay.',
-      no: 'Keep it',
-      yes: 'Disconnect',
-    );
-    if (!sure) return;
-    try {
-      await api.delete<dynamic>('/api/storage/connections/${a.id}');
-      if (mounted) say(context, '${a.providerLabel} disconnected');
-      await _accounts.load();
-    } on ApiException catch (e) {
-      if (mounted) say(context, e.message);
-    }
-  }
-
-  Future<void> _mega() async {
-    if (await connectMega(context) == null) return;
-    await _accounts.load();
-    if (mounted) say(context, 'MEGA connected');
   }
 
   Future<void> _update() async {
@@ -127,8 +98,8 @@ class _MeScreenState extends State<MeScreen> {
       context,
       title: 'Delete your account?',
       text:
-          'Your selfie, your family and your connected storage go, and so do the events you own, for everyone in them. '
-          'Photo files in your Drive or MEGA stay where they are. Your sign-in stays too, for SpendLog and Trippin.',
+          'Your selfie and your family go, and so do the events you own with all their photos, for everyone in them. '
+          'Save the ones you want first. Your sign-in stays too, for SpendLog and Trippin.',
       no: 'Keep it',
       yes: 'Delete',
       typeToConfirm: true,
@@ -144,14 +115,25 @@ class _MeScreenState extends State<MeScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_accounts, _notices, prefs, appUpdate]),
+    listenable: Listenable.merge([_notices, prefs, appUpdate]),
     builder: (context, _) {
       final me = context.watch<Session>().me, wide = MediaQuery.sizeOf(context).width >= 760;
       final looks = _part('How it looks', const LookPicker());
-      final storage = _part('Where your photos are kept', _storage(context));
       final rest = [
         if (me?.user.isAdmin ?? false)
-          const Note(lead: DsIcon(Ic.gear), bold: "You're the super admin.", text: 'Server settings (face model, Google Drive, email) are on the website.'),
+          _part(
+            'For the super admin',
+            LineCard([
+              Line(
+                lead: const DsIcon(Ic.cloud),
+                title: 'Photo storage',
+                sub: "The accounts everyone's photos are kept in",
+                trail: DsIcon(Ic.next, size: 18, color: context.ds.sub),
+                onTap: () => go(context, const PhotoStorageScreen()),
+              ),
+              const Line(lead: DsIcon(Ic.gear), title: 'Everything else', sub: 'Face search, Google sign-up and email are in Admin on the website'),
+            ]),
+          ),
         _rows(context),
         Row(
           children: [
@@ -170,12 +152,12 @@ class _MeScreenState extends State<MeScreen> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: SheetBody([looks, storage], gap: 24)),
+                Expanded(child: looks),
                 const SizedBox(width: 26),
                 Expanded(child: SheetBody(rest, gap: 24)),
               ],
             )
-          else ...[looks, storage, ...rest],
+          else ...[looks, ...rest],
         ],
       );
     },
@@ -211,54 +193,18 @@ class _MeScreenState extends State<MeScreen> {
     );
   }
 
-  Widget _storage(BuildContext context) {
-    final c = context.ds, list = _accounts.list;
-    Widget disc(bool on) => Disc(Ic.cloud, fill: on ? c.a : c.soft, ink: on ? c.at : c.sub);
-    return LineCard([
-      if (list == null && _accounts.error == null)
-        const Padding(padding: EdgeInsets.symmetric(vertical: 14), child: Row(children: [Ghost(width: 44, height: 44, radius: 99), SizedBox(width: 12), Ghost(width: 150)]))
-      else if (list == null)
-        Line(
-          lead: DsIcon(isOffline(_accounts.error) ? Ic.wifi : Ic.alert),
-          title: isOffline(_accounts.error) ? 'No internet' : "Your accounts didn't load",
-          sub: 'Tap to try again',
-          onTap: _accounts.load,
-        )
-      else ...[
-        for (final a in list)
-          Line(
-            lead: disc(!a.broken),
-            title: a.providerLabel,
-            sub: a.accountLabel,
-            sub2: a.broken
-                ? (a.lastError ?? 'Needs connecting again')
-                : a.eventCount > 0
-                ? 'Keeps ${plural(a.eventCount, 'event')}'
-                : 'Nothing kept here yet',
-            trail: a.broken
-                ? Btn('Connect', small: true, onTap: () => a.provider == 'mega' ? _mega() : connectDrive(context))
-                : TextLink('Disconnect', onTap: () => _disconnect(a), semantics: 'Disconnect ${a.providerLabel}'),
-          ),
-        if (!_accounts.has('gdrive'))
-          Line(lead: disc(false), title: 'Google Drive', sub: 'Not connected', trail: Btn('Connect', small: true, onTap: () => connectDrive(context))),
-        if (!_accounts.has('mega')) Line(lead: disc(false), title: 'MEGA', sub: 'Not connected', trail: Btn('Connect', small: true, onTap: _mega)),
-        if (_accounts.has('gdrive') && _accounts.has('mega')) Align(alignment: Alignment.centerLeft, child: AnotherAccount(onMega: _mega)),
-      ],
-      Line(
-        lead: Disc(Ic.wifi, fill: c.soft, ink: c.sub),
-        title: 'Add on Wi-Fi only',
-        sub: prefs.wifiOnly ? 'Photos wait until you are on Wi-Fi' : 'Uses mobile data too',
-        on: prefs.wifiOnly,
-        onTap: () => prefs.setWifiOnly(!prefs.wifiOnly),
-      ),
-    ]);
-  }
-
   Widget _rows(BuildContext context) {
     final c = context.ds, n = _notices.data, v = appUpdate.version, newer = appUpdate.newer;
     final on = n?.kinds.values.where((x) => x).length ?? 0;
     final next = DsIcon(Ic.next, size: 18, color: c.sub);
     return LineCard([
+      Line(
+        lead: const DsIcon(Ic.wifi),
+        title: 'Add on Wi-Fi only',
+        sub: prefs.wifiOnly ? 'Photos wait until you are on Wi-Fi' : 'Uses mobile data too',
+        on: prefs.wifiOnly,
+        onTap: () => prefs.setWifiOnly(!prefs.wifiOnly),
+      ),
       Line(
         lead: const DsIcon(Ic.bell),
         title: 'Notifications',

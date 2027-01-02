@@ -162,7 +162,7 @@ const maa = {'id': 'p-maa', 'kind': 'family', 'name': 'Maa', 'relation': 'Mother
 
 List<Json> faces(List<String> who) => [for (final u in who) {'userId': 'u-$u', 'name': users['u-$u'], 'isYou': u == 'riya'}];
 
-Json summary(String id, String kind, String? from, String? to, {String role = 'member', int photos = 0, int videos = 0, int people = 5, int mine = 0, String? cover, List<Json> peek = const [], int fresh = 0, int freshMine = 0, bool recap = false, bool pending = false, Json? external, List<String> who = const ['riya', 'aarav', 'meera', 'kabir', 'zoya']}) => {
+Json summary(String id, String kind, String? from, String? to, {String role = 'member', int photos = 0, int videos = 0, int people = 5, int mine = 0, String? cover, List<Json> peek = const [], int fresh = 0, int freshMine = 0, bool recap = false, Json? external, List<String> who = const ['riya', 'aarav', 'meera', 'kabir', 'zoya']}) => {
   'id': id,
   'name': events[id],
   'kind': kind,
@@ -175,8 +175,6 @@ Json summary(String id, String kind, String? from, String? to, {String role = 'm
   'myCount': mine,
   'coverUrl': cover == null ? null : '/media/p/$cover/thumb?e=1',
   'coverLargeUrl': cover == null ? null : '/media/p/$cover/tile?e=1',
-  'storagePending': pending,
-  'provider': pending ? null : 'gdrive',
   'external': external,
   'newCount': fresh,
   'newMine': freshMine,
@@ -203,11 +201,11 @@ Json detail(String id) {
     'isHost': own,
     'isOwner': own,
     'owner': own ? {'id': 'u-riya', 'name': 'Riya Sharma'} : {'id': 'u-meera', 'name': 'Meera Iyer'},
-    'can': {'viewAll': true, 'upload': has || !own, 'faceSearch': true},
+    'can': {'viewAll': true, 'upload': true, 'faceSearch': true},
     'settings': {'joinEnabled': true, 'guestUploads': true, 'guestsSeeAll': true, 'faceSearch': true, 'guestMaxItems': 300, 'guestMaxBytes': 2147483648},
     'guestAllowance': own ? null : {'maxItems': 300, 'maxBytes': 2147483648, 'usedItems': 52, 'usedBytes': 322122547},
     'joinCode': 'GOAG2327',
-    'storage': {'connected': has, 'pending': !has, 'provider': has ? 'gdrive' : null, 'folderName': has ? 'InFrame · ${e['name']}' : null, 'accountLabel': 'riya.s@example.com', 'folderUrl': 'https://drive.example/x'},
+    'storage': {'connected': true, 'paused': null, 'usedBytes': own ? (e['photoCount'] as int) * 7340032 : null, 'maxBytes': own ? 26843545600 : null},
     'counts': {'all': e['photoCount'], 'videos': e['videoCount'], 'me': e['myCount'], 'favorites': has ? 3 : 0, 'uploads': has ? 38 : 0, 'members': e['memberCount'], 'failed': 0, 'processing': 0},
     'folders': id == 'wedding' ? [for (final (i, n) in ['Haldi', 'Mehndi', 'Sangeet', 'Baraat', 'Varmala'].indexed) {'id': 'f-$i', 'name': n, 'count': 200 + i}] : <Json>[],
     'people': [{...self(), 'eventCount': e['myCount']}, if (id == 'wedding') {...maa, 'eventCount': 19}],
@@ -272,7 +270,26 @@ Json recap() => {
   },
 };
 
-const drive = {'id': 'c-1', 'provider': 'gdrive', 'accountLabel': 'riya.s@example.com', 'status': 'ok', 'eventCount': 3};
+const _g = 1073741824;
+Json _account(String id, String provider, String label, String state, {int photos = 0, int kept = 0, required int size, required int room, bool locked = false}) =>
+    {'id': id, 'provider': provider, 'label': label, 'state': state, 'error': null, 'locked': locked, 'photos': photos, 'keptBytes': kept, 'maxBytes': null, 'usedBytes': size - room, 'totalBytes': size, 'roomBytes': room, 'sizeBytes': size, 'checkedAt': '2026-01-01T00:00:00Z'};
+
+Json storagePool() => {
+  'accounts': [
+    _account('s-1', 'mega', 'mega.one@example.com', 'filling', photos: 626, kept: 4 * _g, size: 20 * _g, room: 16 * _g, locked: true),
+    _account('s-2', 'gdrive', 'photos.drive@example.com', 'waiting', size: 5120 * _g, room: 4900 * _g),
+    _account('s-3', 'mega', 'mega.two@example.com', 'waiting', size: 20 * _g, room: 20 * _g),
+  ],
+  'paused': null,
+  'waitingPhotos': 0,
+  'googleEnabled': true,
+  'devMemoryStorage': false,
+  'eventMaxBytes': 25 * _g,
+  'events': [
+    {'id': 'wedding', 'name': events['wedding'], 'owner': 'Meera Iyer', 'photos': 1320, 'bytes': 23 * _g, 'maxBytes': null},
+    {'id': 'goa', 'name': events['goa'], 'owner': 'Riya Sharma', 'photos': 154, 'bytes': 2 * _g, 'maxBytes': 100 * _g},
+  ],
+};
 
 const noticeKindIds = ['me', 'family', 'add', 'inv', 'join', 'trip', 'start', 'recap', 'year', 'fav', 'full', 'up'];
 
@@ -327,7 +344,8 @@ Map<String, Object? Function(RequestOptions r)> sampleRoutes() => {
     'memories': [{'eventId': 'dadi', 'eventName': "Dadi's 80th", 'kind': 'party', 'day': iso(365), 'yearsAgo': 1, 'count': 96, 'mine': 14, 'photo': dadiPhotos.first}],
   },
   'GET /api/me/notifications': (_) => notices(),
-  'GET /api/storage/connections': (_) => {'connections': [drive]},
+  'GET /api/admin/storage': (_) => storagePool(),
+  'PUT /api/admin/storage/order': (_) => storagePool(),
   'GET /api/join/[A-Z0-9]+': (_) => {
     'event': {'id': 'diwali', 'name': "Diwali at Kabir's", 'kind': 'party', 'startsOn': iso(50), 'endsOn': iso(50), 'ownerName': 'Kabir Rao', 'memberCount': 14, 'photoCount': 212},
     'isMember': false,

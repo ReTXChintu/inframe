@@ -34,6 +34,7 @@ const settingsBody = z
     "smtp.user": optionalText(255),
     "smtp.pass": optionalText(500),
     "smtp.from": optionalText(255),
+    "storage.eventMaxBytes": z.coerce.number().int().min(1024 ** 3, "At least 1 GB.").max(1024 ** 5).nullable().optional(),
     "model.url": z
       .string()
       .trim()
@@ -93,7 +94,7 @@ export async function adminRoutes(app: FastifyInstance) {
               (SELECT count(*)::int FROM photos WHERE status = 'ready') AS photos,
               (SELECT count(*)::int FROM faces) AS faces,
               (SELECT count(*)::int FROM photos WHERE status = 'failed' OR face_status = 'failed') AS failed,
-              (SELECT count(*)::int FROM storage_connections) AS connections`,
+              (SELECT count(*)::int FROM storage_connections WHERE position IS NOT NULL) AS connections`,
     );
     return { counts };
   });

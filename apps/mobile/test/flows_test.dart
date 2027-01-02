@@ -10,6 +10,8 @@ import 'package:inframe/state/prefs.dart';
 import 'package:inframe/theme.dart';
 import 'package:inframe/widgets/ds/ds.dart' hide Scene;
 import 'package:inframe/widgets/gallery.dart';
+import 'package:inframe/api/models.dart';
+import 'package:inframe/screens/photo_storage_screen.dart';
 import 'package:inframe/widgets/storage.dart';
 import 'package:inframe/widgets/viewer.dart';
 
@@ -57,7 +59,7 @@ void main() {
     await strike(t);
   });
 
-  testWidgets('a new event: name, dates skipped, kept in the only account there is', (t) async {
+  testWidgets('a new event: a name and a kind, dates skipped, and nothing asked about storage', (t) async {
     Object? back;
     final server = SampleServer({'POST /api/events': (_) => {'event': detail('zoya')}});
     await stage(t, _pushed(const NewEventScreen(), (r) => back = r, server: server));
@@ -65,29 +67,35 @@ void main() {
     await t.pump();
     await tapText(t, 'Party');
     await tapText(t, 'Next: dates');
-    await tapText(t, 'Skip dates');
-    await tapText(t, 'Create event');
+    await tapText(t, 'Create it without dates');
     expect(_sent(server, 'POST', '/api/events'), {
       'name': 'Holi',
       'kind': 'party',
       'startsOn': null,
       'endsOn': null,
-      'storage': {'connectionId': 'c-1', 'folder': null},
     });
     expect(back, 'zoya');
     await strike(t);
   });
 
-  testWidgets('a new event can pick its place later', (t) async {
-    final server = SampleServer({'POST /api/events': (_) => {'event': detail('zoya')}, 'GET /api/storage/connections': (_) => {'connections': <Json>[]}});
-    await stage(t, _pushed(const NewEventScreen(), (_) {}, server: server));
-    await t.enterText(find.byType(TextField), 'Holi');
-    await t.pump();
-    await tapText(t, 'Next: dates');
-    await tapText(t, 'Skip dates');
-    await tapText(t, 'Create it, pick later');
-    expect((_sent(server, 'POST', '/api/events') as Map).containsKey('storage'), isFalse);
+  testWidgets('photo storage: an account holding photos stays put, the others move around it', (t) async {
+    final server = SampleServer();
+    await stage(t, Scene('x', (_) => const PhotoStorageScreen(), server: () => server));
+    expect(find.text('mega.one@example.com'), findsOneWidget);
+    expect(find.bySemanticsLabel('Move mega.one@example.com down'), findsNothing);
+    await t.ensureVisible(find.bySemanticsLabel('Move mega.two@example.com up'));
+    await t.tap(find.bySemanticsLabel('Move mega.two@example.com up'));
+    await settle(t);
+    expect(_sent(server, 'PUT', '/api/admin/storage/order'), {'ids': ['s-1', 's-3', 's-2']});
     await strike(t);
+  });
+
+  test('moving one step skips the accounts that are fixed', () {
+    List<StorageAccount> of(String s) => [for (final c in s.split('')) StorageAccount({'id': c.toLowerCase(), 'locked': c == c.toUpperCase()})];
+    expect(moved(of('aBc'), 'c', -1), ['c', 'b', 'a']);
+    expect(moved(of('aBc'), 'a', -1), isNull);
+    expect(moved(of('aBc'), 'b', 1), isNull);
+    expect(moved(of('Abc'), 'b', -1), isNull);
   });
 
   testWidgets('the MEGA password is hidden until its eye is tapped', (t) async {

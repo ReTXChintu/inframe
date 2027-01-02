@@ -12,7 +12,6 @@ import '../uploads/upload_queue.dart';
 import '../util/format.dart';
 import '../widgets/ds/ds.dart';
 import '../widgets/phone_thumb.dart';
-import '../widgets/storage.dart';
 import '../widgets/upload_pill.dart';
 
 /// Watching photos land: a strip of film being developed, and the roll they fill.
@@ -29,22 +28,6 @@ class _UploadProgressState extends State<UploadProgress> {
   /// The ones that didn't go. They stay listed while they're tried again.
   final _bad = <UploadEntry>{};
   bool _finished = false;
-
-  String get _place => switch (widget.event) {
-    final e? when e.isOwner => providerNames[e.storageProvider] ?? 'Your storage',
-    final e? => "${e.ownerFirst}'s storage",
-    _ => 'The storage',
-  };
-
-  String get _safe => switch (widget.event) {
-    final e? when e.isOwner => switch (e.storageProvider) {
-      'gdrive' => 'Safe in Drive',
-      'mega' => 'Safe in MEGA',
-      _ => 'Safe',
-    },
-    final e? => 'Safe with ${e.ownerFirst}',
-    _ => 'Safe',
-  };
 
   Future<void> _retry(Iterable<UploadEntry> list) async {
     for (final e in list.toList()) {
@@ -189,14 +172,14 @@ class _UploadProgressState extends State<UploadProgress> {
                 ]),
               if (_finished && _bad.isNotEmpty) ...[
                 _In([
-                  LineCard([for (final e in _bad) _Bad(entry: e, place: _place, onRetry: () => _retry([e]), onLeave: () => _leave([e]))]),
+                  LineCard([for (final e in _bad) _Bad(entry: e, onRetry: () => _retry([e]), onLeave: () => _leave([e]))]),
                   if (still.length > 1) ...[
                     const SizedBox(height: 10),
                     Btn(still.length == 2 ? 'Try both again' : 'Try all ${num0(still.length)} again', icon: Ic.again, onTap: () => _retry(still)),
                   ],
                 ]),
               ] else
-                _Film(list: list, safe: _safe, waiting: waiting, finished: _finished),
+                _Film(list: list, safe: 'Safe', waiting: waiting, finished: _finished),
               if (!waiting) _In([_Roll(done)]),
               if (waiting)
                 _In([
@@ -484,9 +467,8 @@ class _Roll extends StatelessWidget {
 
 /// One that didn't go: why, and what to do about it.
 class _Bad extends StatelessWidget {
-  const _Bad({required this.entry, required this.place, required this.onRetry, required this.onLeave});
+  const _Bad({required this.entry, required this.onRetry, required this.onLeave});
   final UploadEntry entry;
-  final String place;
   final VoidCallback onRetry, onLeave;
 
   @override
@@ -498,7 +480,7 @@ class _Bad extends StatelessWidget {
         ? ('Trying again', 'This takes a moment.')
         : switch (e.trouble) {
             UploadTrouble.network => ('No internet', 'We tried a few times.'),
-            UploadTrouble.storage => ("$place didn't take it", 'It is still on your phone.'),
+            UploadTrouble.storage => ("It couldn't be saved", 'It is still on your phone.'),
             UploadTrouble.tooBig => ('Too big to add', e.isVideo ? 'It is ${formatBytes(e.size)}. The limit is 4 GB.' : 'It is ${formatBytes(e.size)}. The limit is 50 MB.'),
             UploadTrouble.other => ("It didn't go", e.error ?? 'It is still on your phone.'),
           };

@@ -345,15 +345,8 @@ class _AddPhotosScreenState extends State<AddPhotosScreen> with WidgetsBindingOb
     final e = _event;
     if (_picked.isEmpty) return say(context, 'Tap the photos you want to add');
     if (e == null) return say(context, _eventError == null ? 'One second, getting the event ready' : errorText(_eventError!));
-    if (!e.canUpload && !e.storagePending) return say(context, "${e.ownerFirst} isn't taking photos from guests right now");
-    if (e.storagePending || !e.storageConnected) {
-      if (!e.isOwner) return say(context, e.storagePending ? '${e.ownerFirst} still has to pick where photos are kept' : "New photos are paused until ${e.ownerFirst} connects the storage again");
-      if (await openStore(context, eventId: e.id, eventName: e.name, event: e)) {
-        changes.bump();
-        await _loadEvent(e.id);
-      }
-      return;
-    }
+    if (!e.storageConnected) return say(context, 'New photos are paused. ${pausedLine(e.storagePaused)}');
+    if (!e.canUpload) return say(context, "${e.ownerFirst} isn't taking photos from guests right now");
     final problem = _tooMany(e, _picked.length);
     if (problem != null) return say(context, problem);
     final items = _picked.values.toList();
@@ -600,8 +593,8 @@ class _AddPhotosScreenState extends State<AddPhotosScreen> with WidgetsBindingOb
       );
     }
     final a = e.guestAllowance;
-    final sub = e.storagePending
-        ? (e.isOwner ? 'Pick where photos are kept first' : '${e.ownerFirst} still has to pick a place')
+    final sub = !e.storageConnected
+        ? 'New photos are paused'
         : !e.canUpload
         ? 'Guests can only look here'
         : a != null && a.limited
@@ -728,11 +721,6 @@ class _AddPhotosScreenState extends State<AddPhotosScreen> with WidgetsBindingOb
 
   Widget _bottom(BuildContext context) {
     final c = context.ds, e = _event, n = _picked.length;
-    final place = e == null
-        ? 'the event'
-        : e.isOwner
-        ? 'your ${providerNames[e.storageProvider] ?? 'storage'}'
-        : "${e.ownerFirst}'s storage";
     final word = mediaWord(_picked.values.map((i) => i.isVideo));
     return Container(
       padding: EdgeInsets.fromLTRB(16, 14, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
@@ -744,7 +732,7 @@ class _AddPhotosScreenState extends State<AddPhotosScreen> with WidgetsBindingOb
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(n > 0 ? 'They go to $place at full size.' : 'Slide sideways across photos to choose many at once.', textAlign: TextAlign.center, style: c.subText),
+          Text(n > 0 ? 'They go to ${e?.name ?? 'the event'} at full size.' : 'Slide sideways across photos to choose many at once.', textAlign: TextAlign.center, style: c.subText),
           const SizedBox(height: 8),
           Btn(
             _busy

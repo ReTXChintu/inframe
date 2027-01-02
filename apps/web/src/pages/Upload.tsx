@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { firstName, formatBytes, num, plural, PROVIDER_LABEL, PROVIDER_SHORT, ROLL, rollLine, rollProgress, shortDates, When } from "@/lib/format";
+import { formatBytes, num, plural, ROLL, rollLine, rollProgress, shortDates, When } from "@/lib/format";
 import { useEvent, useEvents } from "@/lib/queries";
 import { allowanceLeft, type EventDetail, type EventSummary, type GuestAllowance } from "@/lib/types";
 import { addFiles, cancelQueued, clearFinished, fileKey, findDuplicates, isSafe, isSending, isVideoFile, leaveOut, previewable, retry, useUploads, type UploadItem } from "@/lib/uploads";
 import { errorMessage, useFeedback } from "@/components/feedback";
 import { PaintedPrints, KIND_SCENES, Scene } from "@/components/Painted";
 import { useWidth } from "@/components/Photos";
-import { noStorageLine } from "@/components/Trippin";
+import { PAUSED_LINE } from "@/components/Paused";
 import { BackLink, Button, Chip, Choices, cx, Empty, ErrorNote, Ic, KIND_ICON, LinkButton, Note, Pic, Tag, useTitle, Waiting } from "@/components/ui";
 
 const ACCEPT = "image/*,video/*,.heic,.heif";
@@ -23,9 +23,6 @@ export function allowanceText(allowance: GuestAllowance) {
   if (left.exhausted) return "You've reached what this event allows each guest to add.";
   return `You can add ${[left.items !== null && plural(left.items, "more file"), left.bytes !== null && `${formatBytes(left.bytes)} more`].filter(Boolean).join(", ")}.`;
 }
-
-const placeOf = (e: EventDetail) => (e.isOwner ? (e.storage.provider ? `your ${PROVIDER_LABEL[e.storage.provider]}` : "your storage") : `${firstName(e.owner.name)}'s storage`);
-const safeOf = (e: EventDetail) => (e.isOwner ? `Safe in ${e.storage.provider ? PROVIDER_SHORT[e.storage.provider] : "storage"}` : `Safe with ${firstName(e.owner.name)}`);
 
 export function UploadPage() {
   const { id } = useParams();
@@ -47,18 +44,17 @@ export function UploadPage() {
     const noPlace = !event.storage.connected;
     return (
       <Empty
-        icon={noPlace ? "folder" : "lock"}
-        title={noPlace ? "No place for photos yet" : "Only the hosts add photos here"}
+        icon={noPlace ? "cloud" : "lock"}
+        title={noPlace ? "New photos are paused" : "Only the hosts add photos here"}
         action={
           <>
-            {noPlace && event.isOwner && <LinkButton to={`/events/${event.id}/settings?connect=1#storage`}>Pick a place</LinkButton>}
             <LinkButton to={`/events/${event.id}`} kind="soft">
               Back to the event
             </LinkButton>
           </>
         }
       >
-        {noPlace ? noStorageLine(event.isOwner, firstName(event.owner.name)) : "You can still look, and save the ones you like."}
+        {noPlace ? PAUSED_LINE[event.storage.paused ?? "full"] : "You can still look, and save the ones you like."}
       </Empty>
     );
   }
@@ -244,7 +240,7 @@ function Choose({ event, files, setFiles, going, onBack, onGo }: { event: EventD
               <ol className="steps4">
                 {[
                   ["Sending", "On its way from this device"],
-                  [safeOf(event), "The full-size file is in the folder"],
+                  ["Safe", "The full-size file is saved"],
                   ["Looking for faces", "So people find themselves"],
                   ["Done", event.settings.guestsSeeAll ? "Everyone in the event can see it" : "The hosts see it, and everyone who's in it"],
                 ].map(([t, s], i) => (
@@ -282,7 +278,7 @@ function Choose({ event, files, setFiles, going, onBack, onGo }: { event: EventD
                   {plural(files.length, "file")} chosen
                 </h2>
                 <span className="sub" style={{ fontSize: 14 }}>
-                  They go to {placeOf(event)} at full size, {formatBytes(bytes)} in all.
+                  They go in at full size, {formatBytes(bytes)} in all.
                 </span>
               </span>
               <button type="button" className="lk" onClick={() => setFiles([])}>
@@ -389,7 +385,6 @@ function WhichEvent({ now }: { now: EventDetail }) {
   const [all, setAll] = useState(false);
   const order = (e: EventSummary) => (e.id === now.id ? 0 : new When(e).phase === "live" ? 1 : 2);
   const list = (data ?? [])
-    .filter((e) => e.id === now.id || !e.storagePending || e.role === "owner")
     .sort((a, b) => order(a) - order(b) || (b.startsOn ?? b.createdAt).localeCompare(a.startsOn ?? a.createdAt));
   if (list.length < 2) return null;
   const shown = all ? list : list.slice(0, 6);
@@ -404,8 +399,8 @@ function WhichEvent({ now }: { now: EventDetail }) {
           return (
             <Link
               key={e.id}
-              to={e.storagePending ? `/events/${e.id}/settings?connect=1#storage` : `/events/${e.id}/upload`}
-              replace={!e.storagePending}
+              to={`/events/${e.id}/upload`}
+              replace
               aria-current={on ? "true" : undefined}
               className="row"
               style={{ minHeight: 68, borderRadius: 18, padding: 8, background: "var(--card)", border: `2px solid ${on ? "var(--p)" : "var(--line)"}`, minWidth: 0 }}
@@ -415,7 +410,7 @@ function WhichEvent({ now }: { now: EventDetail }) {
               </span>
               <span className="col grow" style={{ gap: 0 }}>
                 <b className="el">{e.name}</b>
-                <span className="sub el">{e.storagePending ? "Needs a place for photos" : new When(e).phase === "live" ? "Happening now" : (shortDates(e.startsOn, e.endsOn) ?? "No dates yet")}</span>
+                <span className="sub el">{new When(e).phase === "live" ? "Happening now" : (shortDates(e.startsOn, e.endsOn) ?? "No dates yet")}</span>
               </span>
             </Link>
           );
@@ -519,7 +514,7 @@ function Progress({ event, items, onAgain }: { event: EventDetail; items: Upload
         </div>
       </div>
 
-      <Film items={items} safeWord={safeOf(event)} />
+      <Film items={items} safeWord="Safe" />
 
       {bad.length + unread.length > 0 && (
         <section className="col" style={{ gap: 12 }}>

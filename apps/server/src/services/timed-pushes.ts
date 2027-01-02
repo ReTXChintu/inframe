@@ -1,5 +1,5 @@
 import { query } from "../db/pool.js";
-import { providerFor, type ConnectionRow } from "../storage/index.js";
+import { poolAccounts, roomIn, sizeOf } from "../storage/pool.js";
 import { formatBytes, ownPhotoPredicate } from "./access.js";
 import { DAY_SQL } from "./gallery.js";
 import { RECAP_MIN } from "./moments.js";
@@ -9,8 +9,8 @@ import type { NoticeFacts, NoticeKind } from "./voice.js";
 /*
  * Notifications with a time of day, on each person's own clock (the phone tells us its offset; no
  * offset, none of these): an event starts today (10 am), the recap the day after it ends (10 am),
- * one year ago (9 am), your favourite of the day (9 pm); and storage that's nearly full, looked at
- * twice a day. Each goes out once: `push_sent` remembers.
+ * one year ago (9 am), your favourite of the day (9 pm); and, for the super admin, storage that's
+ * nearly full or needs signing in again, looked at every hour. Each goes out once: `push_sent` remembers.
  */
 
 interface Due {
@@ -96,38 +96,54 @@ export async function sendTimedPushes(now = new Date()): Promise<number> {
   );
 }
 
-/** Nearly full: this much of the account is used. */
+/** Nearly full: this much of all the accounts together is used. */
 export const FULL_AT = 0.9;
 const STORE_NAMES: Record<string, string> = { gdrive: "Google Drive", mega: "MEGA", memory: "storage" };
+/** Opens the list of accounts in the phone app. */
+const STORAGE_DATA = { type: "STORAGE", link: "inframe://app/storage" };
 
 /**
- * Asks each account that keeps an event how full it is, and tells its owner once a month while it's
- * nearly full. Accounts that don't say (unlimited ones, or a provider that can't) are left alone.
+ * Tells the super admins when an account refuses our sign-in (once each time it happens), and once a
+ * month while all the accounts together are nearly full. It goes by what the accounts said last: the
+ * workers look at them (jobs/workers.ts).
  */
 export async function checkStorageRoom(now = new Date()): Promise<number> {
   if (!pushAvailable()) return 0;
-  const conns = await query<ConnectionRow & { event_id: string; event: string; avg_bytes: number | null }>(
-    `SELECT DISTINCT ON (c.id) c.*, e.id AS event_id, e.name AS event,
-            (SELECT avg(p.size_bytes)::bigint FROM photos p JOIN events x ON x.id = p.event_id
-              WHERE x.storage_connection_id = c.id AND p.media_type = 'image' AND p.size_bytes > 0) AS avg_bytes
-       FROM storage_connections c JOIN events e ON e.storage_connection_id = c.id
-      WHERE c.status = 'ok' AND EXISTS (SELECT 1 FROM device_tokens d WHERE d.user_id = c.user_id)
-      ORDER BY c.id, e.created_at DESC`,
+  const admins = await query<{ id: string }>(
+    "SELECT id FROM users u WHERE is_admin AND EXISTS (SELECT 1 FROM device_tokens d WHERE d.user_id = u.id)",
   );
+  if (!admins.length) return 0;
+  const accounts = await poolAccounts();
+  const due: { ref: string; facts: NoticeFacts }[] = accounts
+    .filter((a) => a.status === "error")
+    .map((a) => ({
+      ref: `${a.id}:signin:${a.updated_at.toISOString()}`,
+      facts: { store: STORE_NAMES[a.provider] ?? "storage", account: a.account_label },
+    }));
+
+  const working = accounts.filter((a) => a.status === "ok");
+  const size = working.reduce((n, a) => n + sizeOf(a), 0);
+  const room = working.reduce((n, a) => n + roomIn(a), 0);
+  if (working.length && Number.isFinite(size) && room <= size * (1 - FULL_AT)) {
+    const avg = (
+      await query<{ n: string | null }>("SELECT avg(size_bytes)::bigint::text AS n FROM photos WHERE media_type = 'image' AND size_bytes > 0")
+    )[0]?.n;
+    due.push({
+      ref: `all:${now.toISOString().slice(0, 7)}`,
+      facts: {
+        store: "photo storage",
+        used: formatBytes(size - room),
+        size: formatBytes(size),
+        room: avg && Number(avg) > 0 ? Math.floor(room / Number(avg)) : null,
+      },
+    });
+  }
+
   let n = 0;
-  for (const c of conns) {
-    try {
-      const space = await providerFor(c).space?.();
-      if (!space || space.total <= 0 || space.used / space.total < FULL_AT) continue;
-      const facts: NoticeFacts = {
-        store: STORE_NAMES[c.provider] ?? "storage",
-        used: formatBytes(space.used),
-        size: formatBytes(space.total),
-        room: c.avg_bytes ? Math.floor(Math.max(0, space.total - space.used) / c.avg_bytes) : null,
-      };
-      n += await send("full", "STORAGE", [{ user_id: c.user_id, ref: `${c.id}:${now.toISOString().slice(0, 7)}`, event_id: c.event_id, event: c.event, facts }], now);
-    } catch {
-      // The account can't be reached right now; the sync job reports that where it matters.
+  for (const admin of admins) {
+    for (const d of due) {
+      const claimed = await query("INSERT INTO push_sent (user_id, kind, ref) VALUES ($1, 'full', $2) ON CONFLICT DO NOTHING RETURNING 1", [admin.id, d.ref]);
+      if (claimed.length && (await deliver(admin.id, "full", d.facts, STORAGE_DATA, now)) !== "off") n += 1;
     }
   }
   return n;
@@ -145,7 +161,7 @@ export function startPushLoop(log: { warn: (o: object, m: string) => void }): vo
     guard("held notifications", sendHeldPushes);
     guard("timed notifications", sendTimedPushes);
   }, 60_000);
-  roomLoop = setInterval(() => guard("storage warnings", checkStorageRoom), 12 * 60 * 60_000);
+  roomLoop = setInterval(() => guard("storage warnings", checkStorageRoom), 60 * 60_000);
   loop.unref?.();
   roomLoop.unref?.();
 }

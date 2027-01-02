@@ -16,6 +16,7 @@ export type SettingKey =
   | "smtp.user"
   | "smtp.pass"
   | "smtp.from"
+  | "storage.eventMaxBytes"
   | "model.url"
   | "model.apiKey"
   | "model.apiKeyHeader"
@@ -69,9 +70,6 @@ export interface EventSummary {
   memberCount: number;
   myCount: number;
   coverUrl: string | null;
-  provider: ProviderName | null;
-  /** No storage folder picked yet: nothing can be added until the owner connects one. */
-  storagePending: boolean;
   external: ExternalLink | null;
   /** Of `photoCount`, the ones that are videos. */
   videoCount: number;
@@ -147,19 +145,12 @@ export interface EventDetail {
   faces: Face[];
   external: ExternalLink | null;
   storage: {
+    /** New photos can be added (the same for every event). Otherwise `paused` says why. */
     connected: boolean;
-    /** No folder picked yet (Trippin-created events start this way). */
-    pending: boolean;
-    provider: ProviderName | null;
-    folderName: string | null;
-    accountLabel: string | null;
-    folderUrl: string | null;
-    connectionId: string | null;
-    status: "ok" | "error" | null;
-    error: string | null;
-    syncState: "idle" | "syncing" | "error";
-    syncError: string | null;
-    lastSyncedAt: string | null;
+    paused: StoragePaused | null;
+    /** For hosts: how much of what the event may hold is used. */
+    usedBytes: number | null;
+    maxBytes: number | null;
   };
   counts: {
     all: number | null;
@@ -262,14 +253,39 @@ export interface EventPreview {
   photoCount: number;
 }
 
-export interface Connection {
+/** Nowhere connected yet, no room left, or an account that needs signing in again. */
+export type StoragePaused = "setup" | "full" | "broken";
+
+/** One of the accounts everyone's photos are kept in (Admin). */
+export interface StorageAccount {
   id: string;
   provider: ProviderName;
-  accountLabel: string;
-  status: "ok" | "error";
-  lastError: string | null;
-  createdAt: string;
-  eventCount: number;
+  label: string;
+  /** new photos go here now | its turn comes | no room | needs signing in again */
+  state: "filling" | "waiting" | "full" | "broken";
+  error: string | null;
+  /** It holds photos, so its place in the order is fixed. */
+  locked: boolean;
+  photos: number;
+  keptBytes: number;
+  maxBytes: number | null;
+  usedBytes: number | null;
+  totalBytes: number | null;
+  /** null = no limit known. */
+  roomBytes: number | null;
+  sizeBytes: number | null;
+  checkedAt: string | null;
+}
+
+export interface StorageOverview {
+  accounts: StorageAccount[];
+  paused: StoragePaused | null;
+  waitingPhotos: number;
+  googleEnabled: boolean;
+  devMemoryStorage: boolean;
+  /** What an event may hold unless it has a limit of its own. */
+  eventMaxBytes: number;
+  events: { id: string; name: string; owner: string; photos: number; bytes: number; maxBytes: number | null }[];
 }
 
 // ─── The event told as a story ─────────────────────────────────────────

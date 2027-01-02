@@ -4,6 +4,7 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 
 import '../screens/event_screen.dart';
+import '../screens/photo_storage_screen.dart';
 import '../widgets/ds/toast.dart';
 import '../widgets/storage.dart';
 import 'nav.dart';
@@ -35,7 +36,8 @@ String? eventIdFromLink(Uri uri) {
   return (view: known ? view : null, personId: view == 'person' && known ? person : null, recap: q['play'] == 'recap');
 }
 
-/// `inframe://app/storage?storage=connected`: Google's page finished, and how it went.
+/// `inframe://app/storage?storage=connected`: Google's page finished, and how it went. Empty for the
+/// plain link a notification brings: it opens the photo storage page.
 String? storageReturnFromLink(Uri uri) {
   if (uri.scheme != 'inframe' || uri.host != 'app' || uri.pathSegments.firstOrNull != 'storage') return null;
   return uri.queryParameters['storage'] ?? '';
@@ -66,6 +68,10 @@ class DeepLinks {
   /// Opens what [uri] points at, now or once signed in.
   void open(Uri uri) {
     final how = storageReturnFromLink(uri);
+    if (how == '') {
+      _pending = uri;
+      return _flush();
+    }
     if (how != null) {
       // Back to whatever was open: it looks at the accounts again.
       StorageReturn.instance.back();
@@ -95,6 +101,10 @@ class DeepLinks {
     final navigator = appNavigatorKey.currentState;
     if (uri == null || !_ready || navigator == null) return;
     _pending = null;
+    if (storageReturnFromLink(uri) != null) {
+      navigator.push(MaterialPageRoute(builder: (_) => const PhotoStorageScreen()));
+      return;
+    }
     final part = eventPartFromLink(uri);
     navigator.push(MaterialPageRoute(builder: (_) => EventScreen(eventId: eventIdFromLink(uri)!, view: part.view, personId: part.personId, playRecap: part.recap)));
   }
