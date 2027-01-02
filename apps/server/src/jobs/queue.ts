@@ -57,7 +57,9 @@ export async function startQueue() {
   for (const name of RETIRED) {
     if (!(await boss.getQueue(name))) continue;
     await boss.unschedule(name);
-    await boss.deleteQueue(name);
+    // Postgres keeps the queue for as long as finished jobs are still listed in it. Maintenance
+    // clears those within days, and the next start removes the empty queue.
+    await boss.deleteQueue(name).catch((err: Error) => console.log(`[jobs] ${name} stays for now: ${err.message}`));
   }
 }
 
